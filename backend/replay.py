@@ -1,4 +1,4 @@
-"""Run both local detectors on a constant-frame-rate clip without saving evidence."""
+"""Check a local constant-frame-rate clip. Optionally export a private visual review."""
 import argparse
 from collections import Counter
 from contextlib import redirect_stdout
@@ -14,15 +14,26 @@ import cv2
 from config import PERFORMANCE_CONFIG
 
 
-def replay_video(path, detect_heads, gate, fps, max_seconds=None):
+def replay_video(path, detect_heads, gate, fps, max_seconds=None, *, review_dir=None):
     """Use source frame numbers for motion timing even on slow machines."""
-    from modules.frame_sync import FramePair
-    from modules.rider_pipeline import RiderPipeline
-
     if not Path(path).is_file():
         raise ValueError('Provide a local video file')
     if any(v is not None and (not math.isfinite(v) or v <= 0) for v in (fps, max_seconds)):
         raise ValueError('Frame rate and duration must be positive')
+    if review_dir is None:
+        return _analyze(path, detect_heads, gate, fps, max_seconds)
+
+    from modules.replay_review import export_review
+    with export_review(Path(review_dir)) as review:
+        report = _analyze(path, detect_heads, gate, fps, max_seconds, review)
+        review.save_report(report)
+    return report
+
+
+def _analyze(path, detect_heads, gate, fps, max_seconds, review=None):
+    from modules.frame_sync import FramePair
+    from modules.rider_pipeline import RiderPipeline
+
     pipeline = RiderPipeline(gate)
     clip = cv2.VideoCapture(str(path))
     counts, reasons = Counter(), Counter()
@@ -51,6 +62,11 @@ def replay_video(path, detect_heads, gate, fps, max_seconds=None):
             decision = pipeline.process(pair, heads)
             if gate.error:
                 raise RuntimeError(gate.error)
+            if review:
+                review.sample(pair, decision, min(fps, source_fps))
+                if sampled == 1 or sampled % 10 == 0:
+                    print(f'Analyzed {sampled} samples through {seconds:.2f} s',
+                          file=sys.stderr, flush=True)
             counts.update(d['class_name'] for d in heads)
             counts['motorcycle'] += sum(d['class_name'] == 'motorcycle'
                                          for d in decision.overlays)
@@ -74,6 +90,8 @@ def main():
     parser.add_argument('video', type=Path)
     parser.add_argument('--fps', type=float, default=PERFORMANCE_CONFIG['processing_fps'])
     parser.add_argument('--max-seconds', type=float)
+    parser.add_argument('--review-dir', type=Path,
+                        help='New folder for a local HTML review, MP4, alert photos and JSON')
     args = parser.parse_args()
     # A live RTSP nobuffer option can discard the first frame of a local video.
     os.environ.pop('OPENCV_FFMPEG_CAPTURE_OPTIONS', None)
@@ -96,9 +114,12 @@ def main():
                     raise RuntimeError(helmet.error)
                 return detections
 
-            report = replay_video(args.video, detect_heads, gate, args.fps, args.max_seconds)
+            report = replay_video(args.video, detect_heads, gate, args.fps, args.max_seconds,
+                                  review_dir=args.review_dir)
+        if args.review_dir:
+            print(f'Open {args.review_dir.resolve() / "index.html"}', file=sys.stderr)
         print(json.dumps(report, indent=2))
-    except (ValueError, RuntimeError, cv2.error) as error:
+    except (ValueError, RuntimeError, OSError, cv2.error) as error:
         parser.error(str(error))
 
 

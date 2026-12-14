@@ -1,6 +1,25 @@
 # Run iCapture
 
-Run commands from the project root, the folder containing `backend` and `frontend`. Use 64-bit Python 3.11. The dashboard uses MySQL. For video replay alone, complete steps 1 and 2.
+Run commands from the project root, the folder containing `backend` and `frontend`. Use 64-bit Python 3.11. The dashboard uses MySQL.
+
+## Quick laptop test
+
+Extract the ZIP first. Use a writable location such as a folder under Documents. Keep your footage outside the repository or in the ignored `local/` folder. Choose a short constant-frame-rate video for the first test.
+
+- **Windows** — Install Python 3.11 with the Python launcher and Tcl/Tk. Double-click `Try-iCapture.bat`. Alternatively, in PowerShell run `py -3.11 try_video.py "C:\Videos\road.mp4"`.
+- **Linux or macOS** — Run `python3.11 try_video.py "/path/to/road.mp4"`. The file picker needs Tk. Pass a path if Tk is unavailable.
+
+Selecting a clip starts setup. The launcher uses installed dependencies if they match, otherwise it creates or reuses the project's `.venv` and installs the pinned requirements there. It downloads missing [public weights](docs/HELMET_SETUP.md) and checks the downloads. Use the manual setup below for custom models or an offline installation. Local replay needs no login, API key, MySQL, webcam or plate camera.
+
+The terminal prints progress. Inference can take longer than the video itself. When the review opens, press Play. Blue marks motorcycles, yellow indicates pending checks, green indicates a helmet prediction and red marks a rider flagged for review. The silent MP4 shows only the analyzed samples, normally four per second. The printed timestamps refer to the original clip. A failed detector stops the run. A successful run with zero alerts can still contain missed riders.
+
+Each successful run gets its own folder in `local/reviews/`. Open `index.html` again to replay it. If your browser blocks local files, open `review.mp4` in a media player and inspect the `alert-*.jpg` images and `report.json` directly. Add `--no-open` to save without launching a browser. No dashboard entries are created. Delete review folders when you no longer need them.
+
+If setup stops, check that you have 64-bit Python 3.11, free disk space and internet access for setup. On Windows, check `py -3.11 --version`. On Linux, install the Python venv package if your distribution supplies it separately. If a download fails, rerun the launcher after reconnecting. The manual commands below help isolate installation problems.
+
+## Manual setup
+
+For manual video replay alone, complete steps 1 and 2. Continue through step 5 for live camera monitoring.
 
 ## 1. Create a Python environment
 
@@ -46,7 +65,13 @@ To check an authorized constant-frame-rate clip without a camera or database, re
 python backend/replay.py "path/to/road.mp4" --fps 4 --max-seconds 60
 ```
 
-The JSON report gives candidate times in seconds from the start of the clip. The command uses local models and does not create violation records or save images. For a slow machine, this is the simplest way to check a clip at its original timing.
+The JSON report gives candidate times in seconds from the start of the clip. This command uses local models and does not create violation records or save images. For an annotated export, supply a new folder. Existing folders are protected against overwriting.
+
+```sh
+python backend/replay.py "path/to/road.mp4" --fps 4 --review-dir local/my-first-review
+```
+
+Open `local/my-first-review/index.html`. The HTML file uses the other files in the same folder. Keep them together.
 
 ## 3. Configure the dashboard
 

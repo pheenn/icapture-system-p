@@ -41,6 +41,11 @@ desktop.ini
 # Project Specific
 # Private input clips and local replay reports
 /local/
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.m4v
 data/violations/
 data/evidence/
 data/archive/

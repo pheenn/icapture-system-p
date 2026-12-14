@@ -4,6 +4,15 @@ A BSIT capstone for the Municipality of Odiongan Traffic Management System. iCap
 
 [Start here for the engineering handoff](HANDOFF.md) · [Install and run iCapture](HOW_TO_RUN.md) · [Models, calibration and field testing](docs/HELMET_SETUP.md)
 
+## Try a video on your laptop
+
+1. Install 64-bit Python 3.11. [Download the project](https://github.com/pheenn/icapture-system-p/archive/refs/heads/main.zip) and extract it to a writable folder.
+2. On Windows, double-click **Try-iCapture.bat**. On Linux or macOS, run `python3.11 try_video.py` from that folder.
+3. Select a local video. The first run needs internet access for dependencies and the [public models](docs/HELMET_SETUP.md). Leave the terminal open while the clip processes.
+4. A local review page opens with the annotated video and any alert images. Reopen it from `local/reviews/<run>/index.html`. To try another clip, run the launcher again.
+
+This test uses your computer's CPU and needs no camera, database, IoT board or ChatGPT session. Keep the original clip and results private. See [setup and troubleshooting](HOW_TO_RUN.md) for command-line options and the separate live dashboard.
+
 ## Detection workflow
 
 1. Each main camera submits new frames with a capture time and sequence number. The worker processes the latest available frame per camera.
@@ -15,7 +24,7 @@ A BSIT capstone for the Municipality of Odiongan Traffic Management System. iCap
 
 The tests cover model labels, camera freshness, motion, conflicting detections, short gaps, separate riders, repeat suppression, access to evidence and replay. Controlled clips made by shifting annotated stills exercised both real detectors. MySQL 8 checks covered the schema, upgrade, pending record, evidence retrieval and manual review.
 
-The original helmet checkpoint and representative raw camera footage were unavailable. The optional public model has **no measured accuracy for Odiongan**. Confirm performance on the intended hardware and test with authorized footage before field use. A camera preview can be online even if inference is too slow.
+On one short moving-camera clip, the public models flagged the foreground rider at the default sampling rate. Shifting the start by four frames or sampling once per second missed the same rider. The original helmet checkpoint was unavailable. The public model has **no measured accuracy for Odiongan**. Test on representative fixed-camera footage before field use.
 
 ## Project layout
 
@@ -23,7 +32,8 @@ The original helmet checkpoint and representative raw camera footage were unavai
 | --- | --- |
 | `backend/app.py` | Flask app and capture, inference, logging and optional plate workers |
 | `backend/setup_models.py` | Opt-in model download with pinned SHA-256 checks |
-| `backend/replay.py` | Local video check without MySQL or stored evidence |
+| `try_video.py` | Laptop setup, video selection and local review |
+| `backend/replay.py` | Command-line video check with optional review export |
 | `backend/modules/rider_pipeline.py` | Motion, rider association and review decisions |
 | `backend/tests/` | Automated tests |
 | `frontend/` | Administrator dashboard, camera registration and review |

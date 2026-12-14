@@ -1,8 +1,10 @@
 # iCapture engineering handoff
 
-**Start here.** The next task is to evaluate a real, authorized wide-angle traffic clip and show the user which riders were flagged. The user has footage but has not supplied it yet. The original helmet weights, plate weights and deployment hardware details are also outstanding. A public helmet model is available via the installer. No extra IoT board is needed.
+**Start here.** The public detectors have run on one real clip. Camera motion and sampling time affected the result. Next, evaluate more independently labeled passes from a fixed camera on the deployment hardware. The original helmet weights, plate weights and deployment hardware details are outstanding. No extra IoT board is needed.
 
 ## First run
+
+For a laptop trial use `Try-iCapture.bat` on Windows or `python3.11 try_video.py` on Linux or macOS. Select a short video. The launcher sets up dependencies, installs missing public models and opens the results in `local/reviews/<run>/index.html`.
 
 Use Python 3.11 in a virtual environment. Follow [HOW_TO_RUN.md](HOW_TO_RUN.md) for dependencies, MySQL and the dashboard. Check [the model guide](docs/HELMET_SETUP.md) for licenses, thresholds, calibration and evaluation. From the project root, after installing dependencies, run
 
@@ -16,6 +18,8 @@ For offline testing, create the ignored `local/` directory and place an authoriz
 ```sh
 python backend/replay.py local/road.mp4 --fps 4 --max-seconds 60 > local/report.json
 ```
+
+To save annotated samples, append `--review-dir local/review-01` before redirecting stdout. Use a new folder each time. `backend/modules/replay_review.py` renders the actual overlays from the shared rider pipeline. Each alert JPEG uses the selected evidence frame, which can precede the frame that triggered the alert. The MP4 contains sampled frames without audio. The overlay time is the source timestamp.
 
 Read `alerts` for each candidate's confirmation time, evidence time, track and confidence. `detections` counts boxes across frames, so it can count the same rider many times. Replay uses clip time. A slow replay can still analyze every selected frame, while live capture drops older queued frames under load.
 
@@ -34,7 +38,8 @@ The [original audit](docs/audit/iCapture-helmet-audit.md) and [three-page PDF](d
 
 ## What was verified
 
-- 92 automated tests passed on Python 3.11. All dashboard JavaScript files passed Node syntax checks. A live camera and browser interaction still need testing.
+- 99 automated tests passed on Python 3.11. All dashboard JavaScript files passed Node syntax checks. The offline review was checked in Chromium over loopback at desktop and mobile widths. The Windows launcher and live dashboard still need testing on the target laptop.
+- A 9.23-second moving-camera clip yielded one alert at 8.533 s from 37 samples at 4 samples/s. A shifted start of four source frames yielded no alert. A run at 1 sample/s also missed the foreground rider. The detector missed the visible head in ten consecutive samples and briefly labeled it as helmeted. The review export reproduced the default result. No private footage or images are included here.
 - Both public weights downloaded successfully. On one comparison input the converted single-frame ONNX output matched the original batch entry exactly.
 - [Three controlled replay reports](docs/audit/controlled-replays.json) used seven frames each at 4 FPS. A translated annotated still with bare heads yielded one alert at 0.75 s. A stationary version and a translated helmeted example yielded zero. The two-CPU test host processed 0.36–0.49 samples per wall-clock second. The 4 FPS setting is a sampling target.
 - Separate disposable MySQL 8 checks covered the fresh schema, repeated migration, adding a plate camera later, pending save, protected JPEG retrieval and review. Real model output from the controlled moving sample reached a pending row. Verification without a plate was blocked. Dismissal prevented a later plate update.
@@ -42,8 +47,8 @@ The [original audit](docs/audit/iCapture-helmet-audit.md) and [three-page PDF](d
 
 ## Next work in order
 
-1. Review the actual clip for camera stability, perspective, head size, visibility and time in view. Label rider passes independently. Compare timestamps with the JSON report and record false positives, missed riders and duplicates.
-2. The user wants to see results. The CLI currently emits JSON only. Add an optional annotated MP4 and frame export if visual review is requested. Use the existing decision overlays, preserve source timing and keep exports local. Live preview already draws blue motorcycles, yellow candidates, green helmets and red confirmed bare heads.
+1. Capture fixed-camera passes with and without helmets, including passengers and nearby pedestrians. Label each pass independently. Compare timestamps with the JSON report and record false positives, missed riders and duplicates.
+2. Repeat clips at several start offsets. Investigate missed rear views, track changes and whether motion qualifies at the same time as repeated head matches. Avoid tuning thresholds on the single demonstration clip.
 3. Benchmark on the intended host. The initial cloud CPU runs were too slow for dependable live monitoring. Check measured sampling intervals on every active camera before changing motion or confidence thresholds. Compare any original checkpoint with the public model on the same held-out clips.
 4. Test the live RTSP feed, the review screen and optional plate camera with the actual installation. Keep human review in place, especially when more than one motorcycle enters the plate camera view.
 
