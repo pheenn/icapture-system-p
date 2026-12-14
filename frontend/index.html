@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>iCapture - Smart Monitoring</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+</head>
+
+<body>
+    <!-- Sidebar Navigation -->
+    <aside class="sidebar">
+        <div class="sidebar-header">
+            <div class="logo-container">
+                <div class="logo-icon">
+                    <img src="img/icapture-logo.png" alt="iCapture camera logo" class="brand-logo-image">
+                </div>
+                <div class="logo-text">
+                    <h2>iCapture</h2>
+                    <p>A Smart Monitoring System for No Contact Apprehension for Land Transportation Office Odiongan Branch</p>
+                </div>
+            </div>
+        </div>
+
+        <nav class="sidebar-nav">
+            <a href="#" class="nav-link active" data-page="dashboard">
+                <span class="nav-label">Dashboard</span>
+            </a>
+            <a href="#" class="nav-link" data-page="cameras">
+                <span class="nav-label">Cameras</span>
+            </a>
+            <a href="#" class="nav-link" data-page="violations">
+                <span class="nav-label">Violations</span>
+                <span class="nav-notification-badge" id="violationsNavBadge" aria-label="Unseen violations" aria-live="polite" hidden>0</span>
+            </a>
+            <a href="#" class="nav-link" data-page="reports">
+                <span class="nav-label">Reports</span>
+            </a>
+            <a href="#" class="nav-link" data-page="storage">
+                <span class="nav-label">Storage</span>
+            </a>
+            <a href="#" class="nav-link" data-page="settings">
+                <span class="nav-label">Settings</span>
+            </a>
+        </nav>
+
+        <div class="sidebar-footer">
+            <div class="user-profile">
+                <div class="user-avatar" aria-hidden="true">AD</div>
+                <div class="user-info">
+                    <span class="user-name">Admin</span>
+                    <span class="user-role">Administrator</span>
+                </div>
+            </div>
+            <a href="#" id="adminLogoutBtn" class="logout-link">Logout</a>
+        </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-content">
+        <!-- Top Header -->
+        <header class="top-header">
+            <div class="header-left">
+                <button class="mobile-menu-btn" id="mobileMenuBtn" type="button" aria-label="Open navigation" aria-expanded="false">☰</button>
+                <h1 class="page-title">Dashboard</h1>
+            </div>
+            <div class="header-right">
+                <div class="header-item">
+                    <span class="datetime" id="currentDateTime"></span>
+                </div>
+                <button class="header-icon-btn" id="notificationBell" type="button" aria-label="Enable notifications" title="Enable notifications">🔔</button>
+            </div>
+        </header>
+
+        <!-- Dashboard Page -->
+        <div class="page-content active" id="dashboard-page">
+            <!-- Camera Feeds -->
+            <section class="section dashboard-camera-section">
+                <div class="detection-state" id="detectionState" role="status">Checking helmet detection…</div>
+                <div id="dashboardCameraPairs" class="camera-pairs-grid"><p class="no-data">Loading camera pairs…</p></div>
+            </section>
+
+            <!-- Alerts & Live Detections -->
+            <section class="section">
+                <h2 class="section-title">Alerts & Live Detections</h2>
+
+                <div class="alerts-table-container">
+                    <table class="alerts-table">
+                        <thead>
+                            <tr>
+                                <th>TIMESTAMP</th>
+                                <th>PLATE NUMBER</th>
+                                <th>VIOLATION</th>
+                                <th>CAMERA</th>
+                            </tr>
+                        </thead>
+                        <tbody id="alertsTableBody">
+                            <tr>
+                                <td colspan="4" class="no-data">Loading alerts...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+
+        <!-- Camera pair management -->
+        <div class="page-content" id="cameras-page">
+            <section class="camera-management" aria-labelledby="cameraManagementTitle">
+                <div class="camera-management-heading"><div><h2 id="cameraManagementTitle">Camera Pair Management</h2><p>Register a main camera for helmet checks. Add a plate camera if available.</p></div><button class="btn btn-primary" id="showCameraForm">Add Camera Pair</button></div>
+                <form id="cameraForm" class="camera-pair-form" hidden>
+                    <input type="hidden" id="cameraPairId">
+                    <fieldset><legend>General Information</legend><label>Camera Pair Name<input id="cameraPairName" placeholder="Eastbound" required></label><label>Pair ID<input id="cameraPairIdDisplay" value="Generated automatically" disabled></label><label>Location<input id="cameraLocation" required></label><label>Direction<select id="cameraDirection" required><option value="eastbound">Eastbound</option><option value="westbound">Westbound</option></select></label><label class="camera-active"><input id="cameraActive" type="checkbox" checked> Active</label></fieldset>
+                    <fieldset><legend>Main Camera — Helmet Detection</legend><label>Camera Name<input id="mainCameraName" required></label><label>IP Address<input id="mainCameraIp" required></label><label>Port<input id="mainCameraPort" type="number" value="8554" min="1" max="65535" required></label><label>RTSP Stream Path<input id="mainCameraPath" value="live" required></label><label>Username (optional)<input id="mainCameraUsername"></label><label>Password (optional)<input id="mainCameraPassword" type="password"></label><label>Stream Type<select id="mainCameraStream"><option value="main">Main Stream</option><option value="sub">Sub Stream</option></select></label><button class="btn btn-secondary" type="button" data-test-form-camera="main">Test Main Camera Connection</button></fieldset>
+                    <label class="camera-active"><input type="checkbox" id="usePlateCamera"> Include a plate camera for OCR</label>
+                    <fieldset id="plateCameraFields" disabled hidden><legend>Plate Camera — OCR Recognition</legend><label>Camera Name<input id="plateCameraName" required></label><label>IP Address<input id="plateCameraIp" required></label><label>Port<input id="plateCameraPort" type="number" value="8554" min="1" max="65535" required></label><label>RTSP Stream Path<input id="plateCameraPath" value="live" required></label><label>Username (optional)<input id="plateCameraUsername"></label><label>Password (optional)<input id="plateCameraPassword" type="password"></label><label>Stream Type<select id="plateCameraStream"><option value="main">Main Stream</option><option value="sub">Sub Stream</option></select></label><button class="btn btn-secondary" type="button" data-test-form-camera="plate">Test Plate Camera Connection</button></fieldset>
+                    <div class="camera-form-actions"><button class="btn btn-primary">Save Camera Pair</button><button class="btn" type="button" id="cancelCameraForm">Cancel</button></div>
+                </form>
+                <div id="cameraList" class="camera-list"><p>Loading camera pairs…</p></div>
+            </section>
+        </div>
+
+        <!-- Violations Page -->
+        <div class="page-content" id="violations-page">
+            <div class="page-header">
+                <h2 class="section-title">Helmet Violation Log</h2>
+
+                <div class="page-controls">
+                    <input type="text" placeholder="Search by Plate Number..." class="search-input" id="searchInput">
+                    <select class="filter-select" id="dateRangeFilter">
+                        <option value="">Date Range</option>
+                        <option value="today">Today</option>
+                        <option value="week">Last 7 Days</option>
+                        <option value="month">Last 30 Days</option>
+                    </select>
+                    <select class="filter-select" id="locationFilter">
+                        <option value="">Location</option>
+                        <option value="Poctoy Road Camera">Poctoy Road</option>
+                    </select>
+                    <select class="filter-select" id="statusFilter">
+                        <option value="">Status</option>
+                        <option value="pending">Pending Review</option>
+                        <option value="verified">Citation Issued</option>
+                        <option value="dismissed">Dismissed</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="violations-grid" id="violationsGrid">
+                <!-- Violation cards will be inserted here -->
+            </div>
+
+            <div class="pagination" id="violationsPagination">
+                <button class="btn-page" id="prevPage">←</button>
+                <span class="page-info" id="pageInfo">Page 1</span>
+                <button class="btn-page" id="nextPage">→</button>
+            </div>
+        </div>
+
+        <!-- Reports Page -->
+        <div class="page-content" id="reports-page">
+            <div class="page-header">
+                <h2 class="section-title">Reports &amp; Analytics</h2>
+
+                <div class="page-controls">
+                    <button class="btn-filter active" data-range="today">Today</button>
+                    <button class="btn-filter" data-range="7days">Last 7 Days</button>
+                    <button class="btn-filter" data-range="90days">Last 90 Days</button>
+                    <button class="btn-filter" data-range="custom">Custom Range</button>
+                    <button type="button" class="btn-export" id="exportReportBtn">📄 Export Report</button>
+                </div>
+            </div>
+
+            <!-- Stats Cards -->
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <div class="stat-card-content">
+                        <div class="stat-label">Total Violations Today</div>
+                        <div class="stat-value-row">
+                            <span class="stat-value" id="totalViolationsToday">0</span>
+                            <span class="stat-change positive" id="violationsChange">↑ +0%</span>
+                        </div>
+                    </div>
+                    <div class="stat-icon stat-icon-blue">
+                        <span>📊</span>
+                    </div>
+                </div>
+
+                <div class="stat-card">
+                    <div class="stat-card-content">
+                        <div class="stat-label">Active Alerts</div>
+                        <div class="stat-value-row">
+                            <span class="stat-value" id="activeAlerts">0</span>
+                            <span class="stat-change negative" id="alertsChange">↓ -0%</span>
+                        </div>
+                    </div>
+                    <div class="stat-icon stat-icon-amber">
+                        <span>🔔</span>
+                    </div>
+                </div>
+
+                <div class="stat-card">
+                    <div class="stat-card-content">
+                        <div class="stat-label">Citations Issued</div>
+                        <div class="stat-value-row">
+                            <span class="stat-value" id="citationsIssued">0</span>
+                            <span class="stat-change positive" id="citationsChange">↑ +0%</span>
+                        </div>
+                    </div>
+                    <div class="stat-icon stat-icon-green">
+                        <span>📋</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Charts -->
+            <div class="charts-grid">
+                <div class="chart-card">
+                    <h3>Violation Trends Over Time</h3>
+                    <canvas id="trendsChart"></canvas>
+                </div>
+
+                <div class="chart-card">
+                    <h3>Violations by Location</h3>
+                    <div class="chart-subtitle">Poctoy Road Incidents</div>
+                    <canvas id="locationsChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Recent Citations Table -->
+            <div class="reports-table-card">
+                <h3>Recent Citations</h3>
+                <div class="reports-table-container">
+                    <table class="reports-table" id="recentCitationsTable">
+                        <thead>
+                            <tr>
+                                <th>Citation ID</th>
+                                <th>Location</th>
+                                <th>Violation Type</th>
+                                <th>Date</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody id="citationsTableBody">
+                            <tr>
+                                <td colspan="5" class="no-data">Loading citations...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Storage Management Page -->
+        <div class="page-content" id="storage-page">
+            <div class="settings-page-header">
+                <h2 class="section-title">Evidence Storage Management</h2>
+                <p class="settings-page-subtitle">Monitor disk capacity, configure lifecycle retention policies, manage archives, and inspect storage audit trails.</p>
+            </div>
+
+            <!-- Storage Alert Banner -->
+            <div id="storageAlertBanner" class="storage-banner banner-normal">
+                <div class="banner-icon">✅</div>
+                <div class="banner-content">
+                    <h4>Storage Operational</h4>
+                    <p>Loading storage status...</p>
+                </div>
+            </div>
+
+            <!-- Storage Overview Cards Grid -->
+            <div class="storage-grid-cards">
+                <!-- Disk Capacity Card -->
+                <div class="storage-card">
+                    <div class="storage-card-header">
+                        <h3>🖥️ Server Disk Storage</h3>
+                        <span class="badge badge-secondary" id="diskUsagePercent">0%</span>
+                    </div>
+                    <div class="progress-bar-container">
+                        <div id="diskProgressBar" class="progress-bar-fill fill-normal" style="width: 0%;"></div>
+                    </div>
+                    <div class="storage-stat-details">
+                        <div><span class="label">Used:</span> <strong id="diskUsedText">0 B</strong></div>
+                        <div><span class="label">Available:</span> <strong id="diskFreeText">0 B</strong></div>
+                        <div><span class="label">Capacity:</span> <strong id="diskTotalText">0 B</strong></div>
+                    </div>
+                </div>
+
+                <!-- ICapture Directory Consumption Card -->
+                <div class="storage-card">
+                    <div class="storage-card-header">
+                        <h3>📁 ICapture Evidence Storage</h3>
+                        <span class="badge badge-primary" id="totalIcaptureSize">0 B</span>
+                    </div>
+                    <div class="directory-breakdown-list">
+                        <div class="dir-item">
+                            <span class="dir-name">Active Evidence (<code>data/evidence</code>)</span>
+                            <span class="dir-val"><strong id="activeDirSize">0 B</strong> <small id="activeDirFiles">(0)</small></span>
+                        </div>
+                        <div class="dir-item">
+                            <span class="dir-name">Archived Evidence (<code>data/archive</code>)</span>
+                            <span class="dir-val"><strong id="archiveDirSize">0 B</strong> <small id="archiveDirFiles">(0)</small></span>
+                        </div>
+                        <div class="dir-item">
+                            <span class="dir-name">Legacy Violations (<code>data/violations</code>)</span>
+                            <span class="dir-val"><strong id="legacyDirSize">0 B</strong> <small id="legacyDirFiles">(0)</small></span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Storage Forecast Card -->
+                <div class="storage-card forecast-card">
+                    <div class="storage-card-header">
+                        <h3>🔮 Storage Forecast & Growth</h3>
+                        <span class="badge badge-info">Estimate</span>
+                    </div>
+                    <div class="forecast-body">
+                        <div class="forecast-big-val" id="forecastDaysRemaining">Calculating...</div>
+                        <div class="forecast-label">Estimated Days Remaining</div>
+                        <div class="forecast-subrate">
+                            <span class="label">Average Evidence Generated / Calendar Day:</span>
+                            <strong id="forecastDailyRate">0 B/calendar day</strong>
+                        </div>
+                        <div class="forecast-obs" id="forecastObservationDays">Counting calendar days...</div>
+                        <small class="forecast-disclaimer" id="forecastDisclaimer">Forecast dynamically adjusts based on evidence generation rates.</small>
+                    </div>
+                </div>
+
+                <!-- Historical Metrics Card -->
+                <div class="storage-card">
+                    <div class="storage-card-header">
+                        <h3>📊 Historical Generation Metrics</h3>
+                        <span class="badge badge-secondary" id="statManagedViolationsCount">0 Records</span>
+                    </div>
+                    <div class="directory-breakdown-list">
+                        <div class="dir-item">
+                            <span class="dir-name">Total Evidence Generated (All-Time):</span>
+                            <strong id="statTotalGenerated">0 B</strong>
+                        </div>
+                        <div class="dir-item">
+                            <span class="dir-name">Average Evidence Size / Violation:</span>
+                            <strong id="statAvgPerViolation">0 B</strong>
+                        </div>
+                        <div class="dir-item">
+                            <span class="dir-name">Generated This Month:</span>
+                            <strong id="statThisMonthGenerated">0 B</strong>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Maintenance Toolbar -->
+            <div class="storage-actions-card">
+                <div class="storage-actions-header">
+                    <h3>⚡ Manual Maintenance Operations</h3>
+                    <p>Protected with MySQL advisory locking to guarantee safe single-worker execution.</p>
+                </div>
+                <div class="storage-actions-btns">
+                    <button type="button" class="btn-primary" id="manualArchiveBtn" onclick="runManualArchive()">📦 Run Archive Now</button>
+                    <button type="button" class="btn-danger" id="manualCleanupBtn" onclick="runManualCleanup()">🧹 Run Cleanup Now</button>
+                    <button type="button" class="btn-secondary" id="manualReconcileBtn" onclick="runManualReconcile()">🔄 Reconcile Storage</button>
+                    <button type="button" class="btn-outline" onclick="loadStoragePageData()">🔃 Refresh Metrics</button>
+                </div>
+            </div>
+
+            <!-- Storage Configuration Settings Form -->
+            <div class="settings-section storage-settings-form-section">
+                <h3 class="settings-section-title"><span class="settings-icon">⚙️</span> Storage Policy & Threshold Configuration</h3>
+                <form id="storageSettingsForm" onsubmit="saveStorageSettings(event)">
+                    <div class="settings-row three-col">
+                        <div class="settings-form-group">
+                            <label for="setting_retention_days">Active Retention (Days) *</label>
+                            <input type="number" id="setting_retention_days" min="7" max="365" required>
+                            <span class="settings-hint">Days before active evidence is moved to archive storage.</span>
+                        </div>
+                        <div class="settings-form-group">
+                            <label for="setting_archive_retention_days">Archive Retention (Days) *</label>
+                            <input type="number" id="setting_archive_retention_days" min="30" max="1825" required>
+                            <span class="settings-hint">Days archived evidence is retained before file expiration.</span>
+                        </div>
+                        <div class="settings-form-group">
+                            <label for="setting_duplicate_cooldown">Cooldown Window (Seconds) *</label>
+                            <input type="number" id="setting_duplicate_cooldown" min="5" max="300" required>
+                            <span class="settings-hint">Cooldown to deduplicate repeated rider/plate detections.</span>
+                        </div>
+                    </div>
+
+                    <div class="settings-form-group">
+                        <label for="setting_archive_storage_path">Custom Archive Storage Path (NAS / External Drive)</label>
+                        <input type="text" id="setting_archive_storage_path" placeholder="e.g. D:/ICaptureArchive or leave empty for default data/archive">
+                        <span class="settings-hint">Leave blank to use default local directory (<code>data/archive</code>).</span>
+                    </div>
+
+                    <div class="settings-row three-col">
+                        <div class="settings-form-group">
+                            <label for="setting_warning_threshold">Warning Threshold (%) *</label>
+                            <input type="number" id="setting_warning_threshold" min="50" max="94" required>
+                            <span class="settings-hint">Triggers amber warning banner.</span>
+                        </div>
+                        <div class="settings-form-group">
+                            <label for="setting_critical_threshold">Critical Threshold (%) *</label>
+                            <input type="number" id="setting_critical_threshold" min="60" max="97" required>
+                            <span class="settings-hint">Triggers red critical alert banner.</span>
+                        </div>
+                        <div class="settings-form-group">
+                            <label for="setting_emergency_threshold">Emergency Threshold (%) *</label>
+                            <input type="number" id="setting_emergency_threshold" min="70" max="99" required>
+                            <span class="settings-hint">Triggers automated emergency purge.</span>
+                        </div>
+                    </div>
+
+                    <div class="settings-row three-col">
+                        <div class="settings-form-group">
+                            <label for="setting_jpeg_quality">JPEG Quality (50-100) *</label>
+                            <input type="number" id="setting_jpeg_quality" min="50" max="100" required>
+                        </div>
+                        <div class="settings-form-group">
+                            <label for="setting_max_image_width">Max Image Width (px) *</label>
+                            <input type="number" id="setting_max_image_width" min="640" max="3840" required>
+                        </div>
+                        <div class="settings-form-group">
+                            <label for="setting_max_image_height">Max Image Height (px) *</label>
+                            <input type="number" id="setting_max_image_height" min="480" max="2160" required>
+                        </div>
+                    </div>
+
+                    <div class="settings-toggle-row">
+                        <div class="toggle-info">
+                            <span class="toggle-label">Scheduled Automatic Archiving</span>
+                            <span class="toggle-description">Automatically transfer eligible active evidence during hourly maintenance.</span>
+                        </div>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="setting_auto_archive">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+
+                    <div class="settings-toggle-row">
+                        <div class="toggle-info">
+                            <span class="toggle-label">Scheduled Automatic Cleanup</span>
+                            <span class="toggle-description">Automatically expire and quarantine evidence files past archive retention.</span>
+                        </div>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="setting_auto_cleanup">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+
+                    <div class="settings-toggle-row">
+                        <div class="toggle-info">
+                            <span class="toggle-label">Evidence Image Compression</span>
+                            <span class="toggle-description">Apply dynamic resizing and JPEG optimization to reduce storage footprint.</span>
+                        </div>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="setting_image_compression">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+
+                    <div class="settings-actions">
+                        <button type="submit" class="btn-primary" id="saveStorageSettingsBtn">Save Storage Settings</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Audit Trail Section -->
+            <div class="reports-table-card" style="margin-top: 2rem;">
+                <div class="table-card-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+                    <h3>📜 Storage & Evidence Audit Trail</h3>
+                    <div>
+                        <select id="auditActionFilter" onchange="fetchAuditLogs()" style="padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-primary); color: var(--text-primary);">
+                            <option value="">All Audit Actions</option>
+                            <option value="evidence_archived">evidence_archived</option>
+                            <option value="evidence_deleted">evidence_deleted</option>
+                            <option value="evidence_preserved">evidence_preserved</option>
+                            <option value="preservation_removed">preservation_removed</option>
+                            <option value="review_started">review_started</option>
+                            <option value="review_ended">review_ended</option>
+                            <option value="settings_changed">settings_changed</option>
+                            <option value="scheduled_maintenance">scheduled_maintenance</option>
+                            <option value="emergency_alert">emergency_alert</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="reports-table-container">
+                    <table class="reports-table">
+                        <thead>
+                            <tr>
+                                <th>Action</th>
+                                <th>Target</th>
+                                <th>Details</th>
+                                <th>Actor</th>
+                                <th>Timestamp</th>
+                            </tr>
+                        </thead>
+                        <tbody id="auditTrailTableBody">
+                            <tr><td colspan="5" class="no-data">Loading audit logs...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Settings Page -->
+        <div class="page-content" id="settings-page">
+            <div class="settings-page-header">
+                <h2 class="section-title">System Settings</h2>
+                <p class="settings-page-subtitle">Configure and manage your iCapture monitoring system environment.</p>
+            </div>
+
+            <!-- General Settings -->
+            <div class="settings-section">
+                <h3 class="settings-section-title"><span class="settings-icon">🖥️</span> General Settings</h3>
+
+                <div class="settings-row two-col">
+                    <div class="settings-form-group">
+                        <label for="siteName">Site Name</label>
+                        <input type="text" id="siteName" value="Main Traffic Hub - Zone A"
+                            placeholder="Enter site name">
+                        <span class="settings-hint">The primary display name for this monitoring node.</span>
+                    </div>
+                    <div class="settings-form-group">
+                        <label for="timezone">Timezone</label>
+                        <select id="timezone" class="settings-select">
+                            <option value="GMT+08:00">(GMT+08:00) Philippine Time</option>
+                            <option value="GMT-05:00">(GMT-05:00) Eastern Time</option>
+                            <option value="GMT+00:00">(GMT+00:00) UTC</option>
+                            <option value="GMT+09:00">(GMT+09:00) Japan Standard Time</option>
+                        </select>
+                        <span class="settings-hint">All logs and reports will be timestamped in this zone.</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Notification Preferences -->
+            <div class="settings-section">
+                <h3 class="settings-section-title"><span class="settings-icon">🔔</span> Notification Preferences</h3>
+
+                <div class="settings-toggle-row">
+                    <div class="toggle-info">
+                        <span class="toggle-label">System Sound Alerts</span>
+                        <span class="toggle-description">Play an audible chime when a new high-priority violation
+                            occurs.</span>
+                    </div>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="soundAlerts">
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+
+                <div class="settings-toggle-row">
+                    <div class="toggle-info">
+                        <span class="toggle-label">Weekly Summary Reports</span>
+                        <span class="toggle-description">Automated PDF reports sent every Monday morning.</span>
+                    </div>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="weeklyReports" checked>
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+            </div>
+
+            <!-- System Configuration -->
+            <div class="settings-section">
+                <h3 class="settings-section-title"><span class="settings-icon">⚙️</span> System Configuration</h3>
+
+                <div class="settings-form-group">
+                    <label for="apiKey">API Key</label>
+                    <div class="api-key-wrapper">
+                        <input type="password" id="apiKey" value="FrEBnDu4r53DLG5MoNwg" class="api-key-input" readonly>
+                        <button type="button" class="btn-reveal" id="revealApiKey">Reveal</button>
+                    </div>
+                    <span class="settings-hint">Used for external integrations with third-party analytics tools.</span>
+                </div>
+
+                <div class="settings-form-group">
+                    <label>Log Level</label>
+                    <div class="radio-group">
+                        <label class="radio-label">
+                            <input type="radio" name="logLevel" value="info" checked>
+                            <span class="radio-custom"></span>
+                            Info
+                        </label>
+                        <label class="radio-label">
+                            <input type="radio" name="logLevel" value="warning">
+                            <span class="radio-custom"></span>
+                            Warning
+                        </label>
+                        <label class="radio-label">
+                            <input type="radio" name="logLevel" value="debug">
+                            <span class="radio-custom"></span>
+                            Debug
+                        </label>
+                    </div>
+                    <span class="settings-hint">Higher log levels (Debug) consume more storage space.</span>
+                </div>
+
+                <div class="settings-actions">
+                    <button type="button" class="btn-secondary" id="discardChanges">Discard Changes</button>
+                    <button type="button" class="btn-primary" id="saveConfig">Save Configuration</button>
+                </div>
+            </div>
+
+            <!-- Account Settings -->
+            <div class="settings-section">
+                <h3 class="settings-section-title"><span class="settings-icon">🔐</span> Account Settings</h3>
+                <p class="settings-description">Change your admin login credentials. Changes take effect immediately but
+                    reset when the server restarts.</p>
+
+                <form id="changePasswordForm" class="settings-form">
+                    <div class="settings-row two-col">
+                        <div class="settings-form-group">
+                            <label for="newUsername">New Username (optional)</label>
+                            <input type="text" id="newUsername" placeholder="Leave empty to keep current"
+                                autocomplete="off">
+                        </div>
+                        <div class="settings-form-group">
+                            <label for="currentPassword">Current Password *</label>
+                            <input type="password" id="currentPassword" required placeholder="Enter current password">
+                        </div>
+                    </div>
+
+                    <div class="settings-row two-col">
+                        <div class="settings-form-group">
+                            <label for="newPassword">New Password *</label>
+                            <input type="password" id="newPassword" required placeholder="Min 6 characters"
+                                minlength="6">
+                        </div>
+                        <div class="settings-form-group">
+                            <label for="confirmPassword">Confirm New Password *</label>
+                            <input type="password" id="confirmPassword" required placeholder="Re-enter new password">
+                        </div>
+                    </div>
+
+                    <div id="passwordChangeResult" class="settings-result" style="display:none;"></div>
+
+                    <div class="settings-actions">
+                        <button type="submit" class="btn-primary">Update Credentials</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Version Footer -->
+            <div class="settings-version">
+                <p>v2.4.0-stable | <em>iCapture Smart Monitoring Systems Inc.</em></p>
+            </div>
+        </div>
+    </main>
+
+    <!-- Violation Detail Modal -->
+    <div class="modal" id="violationModal">
+        <div class="modal-content large">
+            <div class="modal-header">
+                <h2>Violation Incident Details</h2>
+                <button class="btn-close" id="closeModal">×</button>
+            </div>
+            <div class="modal-body" id="modalBody">
+                <p>Loading...</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Notifications -->
+    <div class="toast" id="toast"></div>
+
+    <script src="js/admin_auth.js"></script>
+    <script src="js/dashboard.js"></script>
+    <script src="js/storage.js"></script>
+</body>
+
+</html>

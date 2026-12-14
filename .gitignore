@@ -1,0 +1,92 @@
+# Directories
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual Environment
+venv/
+env/
+ENV/
+.venv
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Project Specific
+# Private input clips and local replay reports
+/local/
+data/violations/
+data/evidence/
+data/archive/
+.artifacts/
+.tmp_test_video/
+*.log.*
+*.onnx
+data/logs/
+*.log
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Environment Variables
+.env
+.env.local
+
+# XAMPP/MySQL
+xampp/
+
+# Node modules (if using npm)
+node_modules/
+
+# Python cache
+*.pyc
+__pycache__/
+.pytest_cache/
+pytest-cache-files-*/
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+*.swp
+
+# Brain/Artifacts (Gemini)
+.gemini/
+
+# Large model files (if any)
+*.weights
+*.h5
+*.pt
+*.pth
+models/yolov5/
+
+# Generated document tooling dependencies
+.artifacts/program_listing/python_packages/

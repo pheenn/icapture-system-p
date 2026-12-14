@@ -1,0 +1,52 @@
+# iCapture engineering handoff
+
+**Start here.** The next task is to evaluate a real, authorized wide-angle traffic clip and show the user which riders were flagged. The user has footage but has not supplied it yet. The original helmet weights, plate weights and deployment hardware details are also outstanding. A public helmet model is available via the installer. No extra IoT board is needed.
+
+## First run
+
+Use Python 3.11 in a virtual environment. Follow [HOW_TO_RUN.md](HOW_TO_RUN.md) for dependencies, MySQL and the dashboard. Check [the model guide](docs/HELMET_SETUP.md) for licenses, thresholds, calibration and evaluation. From the project root, after installing dependencies, run
+
+```sh
+python -m pytest -q
+python backend/setup_models.py
+```
+
+For offline testing, create the ignored `local/` directory and place an authorized constant-frame-rate clip there as `road.mp4`. No database, live camera or administrator login is needed for replay.
+
+```sh
+python backend/replay.py local/road.mp4 --fps 4 --max-seconds 60 > local/report.json
+```
+
+Read `alerts` for each candidate's confirmation time, evidence time, track and confidence. `detections` counts boxes across frames, so it can count the same rider many times. Replay uses clip time. A slow replay can still analyze every selected frame, while live capture drops older queued frames under load.
+
+## What changed since the audit
+
+The [original audit](docs/audit/iCapture-helmet-audit.md) and [three-page PDF](docs/audit/iCapture-helmet-audit.pdf) describe [commit 376e654](https://github.com/Codieeee/icapture-system/tree/376e654dbfe83af387ce6451d6636255b8dafabc). Run the [historical check script](docs/audit/check_icapture.py) only against a separate checkout of that commit. Use pytest for this version.
+
+| Original finding | Current behavior and entry points |
+| --- | --- |
+| Missing helmet weights silently triggered a generic detector | `backend/setup_models.py` checks download hashes and adapts the public ONNX export to a single frame. `backend/modules/helmet_detection.py` requires both named classes. A trusted `backend/models/yolov5/best.pt` takes priority over the public model unless `HELMET_MODEL_PATH` overrides it. |
+| Camera setup and dashboard required a pair | One active main RTSP camera works on its own. See `backend/routes/cameras.py`, `backend/modules/ip_camera_manager.py` and `frontend/js/dashboard.js`. |
+| Slow or repeated frames could change the motion decision | `LatestFrames` in `backend/modules/frame_sync.py` keeps the latest frame per camera. Capture sequence and time feed the motorcycle and rider trackers. |
+| A single bare head could be attributed to a passing bike | `backend/modules/rider_pipeline.py` checks two consistent positive observations in three recent samples, shared motion and an unambiguous bike match. It tracks the driver and passenger separately. See `backend/tests/test_passage.py`. |
+| Ten missing database columns and a plate wait could interfere with saving | Use `database/schema.sql` for a fresh database or back up and upgrade an existing one with `python backend/apply_migration.py`. In `backend/app.py`, `analyze_pair` queues results and `save_pending` stores a rider and motorcycle crop before optional plate work. Late OCR cannot overwrite a manually entered plate or a dismissed record. |
+| An online preview could mask a failed detector | Check `/api/health` and the dashboard for model failures, frame age, actual per-camera inference rate, slow processing and storage problems. |
+
+## What was verified
+
+- 92 automated tests passed on Python 3.11. All dashboard JavaScript files passed Node syntax checks. A live camera and browser interaction still need testing.
+- Both public weights downloaded successfully. On one comparison input the converted single-frame ONNX output matched the original batch entry exactly.
+- [Three controlled replay reports](docs/audit/controlled-replays.json) used seven frames each at 4 FPS. A translated annotated still with bare heads yielded one alert at 0.75 s. A stationary version and a translated helmeted example yielded zero. The two-CPU test host processed 0.36–0.49 samples per wall-clock second. The 4 FPS setting is a sampling target.
+- Separate disposable MySQL 8 checks covered the fresh schema, repeated migration, adding a plate camera later, pending save, protected JPEG retrieval and review. Real model output from the controlled moving sample reached a pending row. Verification without a plate was blocked. Dismissal prevented a later plate update.
+- No field accuracy has been measured. The historical confusion matrix belongs to an earlier training run. Plate OCR, hardware capacity and performance in real traffic remain open.
+
+## Next work in order
+
+1. Review the actual clip for camera stability, perspective, head size, visibility and time in view. Label rider passes independently. Compare timestamps with the JSON report and record false positives, missed riders and duplicates.
+2. The user wants to see results. The CLI currently emits JSON only. Add an optional annotated MP4 and frame export if visual review is requested. Use the existing decision overlays, preserve source timing and keep exports local. Live preview already draws blue motorcycles, yellow candidates, green helmets and red confirmed bare heads.
+3. Benchmark on the intended host. The initial cloud CPU runs were too slow for dependable live monitoring. Check measured sampling intervals on every active camera before changing motion or confidence thresholds. Compare any original checkpoint with the public model on the same held-out clips.
+4. Test the live RTSP feed, the review screen and optional plate camera with the actual installation. Keep human review in place, especially when more than one motorcycle enters the plate camera view.
+
+## Data handling
+
+Use local detection and keep `.env`, keys, footage, screenshots, model weights and runtime records out of commits. The original repository already tracked 97 evidence JPEGs under `data/`. New ignore rules cannot remove existing files from Git history. Coordinate any removal or history rewrite with the owner. For another assistant without Git access, share a clean source export that omits `data/`, `.artifacts/`, training images and all secrets.

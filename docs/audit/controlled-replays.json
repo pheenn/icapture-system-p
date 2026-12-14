@@ -1,0 +1,57 @@
+{
+  "description": "Controlled seven-frame tests made from translated or repeated annotated stills. These are functional checks only.",
+  "sampled_fps": 4,
+  "model_setup": "python backend/setup_models.py",
+  "cases": {
+    "moving_bare_head": {
+      "source_fps": 4.0,
+      "sampled_frames": 7,
+      "processing_fps": 0.49,
+      "detections": {
+        "no_helmet": 9,
+        "motorcycle": 24
+      },
+      "decisions": {
+        "Awaiting motorcycle motion": 3,
+        "Rider flagged for review": 1,
+        "Checking rider": 3
+      },
+      "alerts": [
+        {
+          "confirmed_seconds": 0.75,
+          "evidence_seconds": 0.75,
+          "type": "no_helmet",
+          "track": "replay:R1",
+          "confidence": 0.738
+        }
+      ]
+    },
+    "stationary_bare_head": {
+      "source_fps": 4.0,
+      "sampled_frames": 7,
+      "processing_fps": 0.36,
+      "detections": {
+        "no_helmet": 14,
+        "motorcycle": 28
+      },
+      "decisions": {
+        "Awaiting motorcycle motion": 7
+      },
+      "alerts": []
+    },
+    "moving_helmeted": {
+      "source_fps": 4.0,
+      "sampled_frames": 7,
+      "processing_fps": 0.46,
+      "detections": {
+        "with_helmet": 9,
+        "motorcycle": 11
+      },
+      "decisions": {
+        "Awaiting motorcycle motion": 4,
+        "Checking rider": 3
+      },
+      "alerts": []
+    }
+  }
+}
