@@ -45,6 +45,7 @@ desktop.ini
 /backend/data/
 /backend/models/
 /kernel.errors.txt
+/Ultralytics/
 *.mp4
 *.mov
 *.avi

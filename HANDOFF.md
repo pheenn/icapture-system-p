@@ -1,27 +1,46 @@
 # iCapture engineering handoff
 
-For the current Windows host, live workers, model exports and benchmark evidence, start with the [performance handoff](docs/PERFORMANCE_OPTIMIZATION_HANDOFF.md). Historical results below refer to earlier builds.
+## New laptop handoff · 17 December 2026
 
-**Start here.** The public helmet and motorcycle detectors have run on one real clip. Camera motion and sampling time affected the result. The [plate installation guide](docs/PLATE_DEPLOYMENT_DEBUG.md) covers the pretrained detector, English OCR, officer review and offline setup. Next, evaluate independently labeled passes from a fixed camera on the deployment hardware. No extra IoT board is needed.
+Open the repository root in Codex. [AGENTS.md](AGENTS.md) maps the source and the checks. On a fresh Windows x64 checkout use [Start-iCapture.bat](Start-iCapture.bat). The [run guide](HOW_TO_RUN.md#new-windows-dashboard) covers first login, startup options, recovery and manual installs. Use a clean clone for development. Keep the original installation private and intact.
 
-## First run
+**First task on the faster laptop** is to establish a reproducible CPU baseline. The original laptop used an Intel GPU with locally generated exports at times. Those exports, its driver, camera settings, database, clips, real evidence and credentials do not travel with Git. The public detector setup can be recreated. The original custom helmet checkpoint is unavailable. The [performance report](docs/PERFORMANCE_OPTIMIZATION_HANDOFF.md) and [machine audit](docs/audit/implicit-machine-state.md) describe the old laptop at specific dates. Their local paths, camera status, measurements and pre-fix observations are historical.
 
-For a laptop trial use `Try-iCapture.bat` on Windows or `python3.11 try_video.py` on Linux or macOS. Select a short video. The launcher sets up dependencies, installs missing public models and opens the results in `local/reviews/<run>/index.html`.
+### What now works
 
-Use Python 3.11 in a virtual environment. Follow [HOW_TO_RUN.md](HOW_TO_RUN.md) for dependencies, MySQL and the dashboard. Check [the model guide](docs/HELMET_SETUP.md) for licenses, thresholds, calibration and evaluation. From the project root, after installing dependencies, run
+- A single main camera supports private RTSP or HTTP MJPEG. The preview follows motorcycles and rider heads between AI samples. Only measured detections can supply citation evidence. A qualifying single photo can enter manual review at the end of a pass, even while the preview label was still **Checking**. Nearby comparison photos are ineligible for approval.
+- Pending live reviews are journaled to disk before saving. Confirm the plate and approve the rider photo separately. Optional simulated owner lookup requires the demo tables. Dismissing removes a record from normal reports. Restoring returns it to pending. These actions do not release retention holds.
+- **Footage tests** process scheduled samples and save private reviews for seven days. **Replay Test** runs one or two synchronized recordings through a local RTSP relay. Both use test history. The separate laptop launcher writes reports under `local/reviews/` without a database or expiry timer.
+- Application startup pairs storage markers to one database and checks ownership. Preserve that relationship through any backup or restore. See [storage and recovery](docs/audit/recovery.md).
 
-```sh
-python -m pytest -q
-python backend/setup_models.py
+### Acceptance on the receiving machine
+
+1. Run `.\Start-iCapture.bat -SetupOnly` once. In a separate shell run the [development checks](AGENTS.md#checks). Close that test shell before starting the app.
+2. Run `.\Start-iCapture.bat`, sign in and check the authenticated health page. With no camera attached, confirm database health, both primary models and optional OCR readiness. A waiting camera state is expected.
+3. Upload a short authorized clip under **Footage tests**. Verify the review plays, the test stays out of live reports and history reopens after Ctrl+C and a restart. An empty alert list alone says nothing about accuracy.
+4. For a CPU comparison, save an authorized, unannotated, constant-frame-rate recording as `local/road.mp4`. Stop the dashboard to avoid resource contention. Run these commands in a fresh PowerShell window from the repository root.
+
+```powershell
+$py = '.\.venv\Scripts\python.exe'
+$run = 'local/trial-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+& $py backend/replay.py local/road.mp4 --fps 4 --max-seconds 60 --review-dir $run
+& $py backend/benchmark.py local/road.mp4 --tests CDE --sizes 640 --hz 4 --output "$run/latency.jsonl"
+& $py backend/benchmark_stream.py local/road.mp4 --test F --seconds 20 --output "$run/stream.json"
 ```
 
-For offline testing, create the ignored `local/` directory and place an authorized constant-frame-rate clip there as `road.mp4`. No database, live camera or administrator login is needed for replay.
+Compare the same source hash, sample times, device, fallbacks, measured FPS and review decisions after each change. For compatible Intel hardware, try `OPENVINO_ENABLED=true` in the private `.env` with `MOTORCYCLE_BACKEND=auto` after the CPU run. Keep the original checkpoints. Verify actual backends in `/api/health` and compare the same inputs. Return to `OPENVINO_ENABLED=false` to use the CPU defaults. The Windows installer uses CPU PyTorch. CUDA requires a separate compatible environment and has not been verified here.
 
-```sh
-python backend/replay.py local/road.mp4 --fps 4 --max-seconds 60 > local/report.json
-```
+For the dashboard UI probe, install Node and resolve `playwright-core` locally. With Chrome's executable path in `CHROME_PATH`, run `node backend/tests/replay_controls.cjs`. The preview probe uses the stream benchmark's `--browser` flag. These are optional development checks.
 
-To save a tracked review, append `--review-dir local/review-01` before redirecting stdout. Use a new folder each time. The silent MP4 shows every source frame up to the time limit, with the same display tracker as the dashboard. `--fps` selects the detector sampling rate. Each alert JPEG uses the measured boxes on the selected evidence frame, which can precede the frame that triggered the alert. The overlay time is the source timestamp.
+### Transfer checks performed
+
+A separate Windows checkout used a fresh 64-bit Python 3.11 environment and 67 packages. The launcher used cache copies of downloaded packages, pinned model sources and verified ZIP files. All 320 Python tests passed with MediaMTX present. The reader-state and desktop/mobile replay controls passed. A private MariaDB 11.4.14 instance started with 10 application tables and no cameras. The dashboard passed login, real CPU model initialization, plate inference, the English OCR probe, synthetic recording upload, review playback retrieval, shutdown and restart. The separate demo installer created 15 simulated owners and refused a repeat install.
+
+The receiving laptop, an entirely uncached network installation, a live camera, real plate accuracy and field performance still need validation. Follow [the field evaluation guide](docs/HELMET_SETUP.md#measure-field-performance) on independently labeled passes. Keep a human reviewer in the loop.
+
+## Reading an offline review
+
+Open the new run's `index.html`. The silent MP4 shows every source frame up to the time limit, with the same display tracker as the dashboard. `--fps` selects the detector sampling rate. Each alert JPEG uses the measured boxes on the selected evidence frame, which can precede the frame that triggered the alert. The overlay time is the source timestamp.
 
 Read `alerts` for each candidate's confirmation time, evidence time, track and confidence. `detections` counts boxes across frames, so it can count the same rider many times. Replay uses clip time. A slow replay can still analyze every selected frame, while live capture drops older queued frames under load.
 
@@ -33,14 +52,13 @@ The [original audit](docs/audit/iCapture-helmet-audit.md) and [three-page PDF](d
 | --- | --- |
 | Missing helmet weights silently triggered a generic detector | `backend/setup_models.py` checks download hashes and adapts the public ONNX export to a single frame. `backend/modules/helmet_detection.py` requires both named classes. A trusted `backend/models/yolov5/best.pt` takes priority over the public model unless `HELMET_MODEL_PATH` overrides it. |
 | Camera setup and dashboard required a pair | One active main RTSP camera works on its own. See `backend/routes/cameras.py`, `backend/modules/ip_camera_manager.py` and `frontend/js/dashboard.js`. |
-| Slow or repeated frames could change the motion decision | `LatestFrames` in `backend/modules/frame_sync.py` keeps the latest frame per camera. Capture sequence and time feed the motorcycle and rider trackers. |
-| A single bare head could be attributed to a passing bike | `backend/modules/rider_pipeline.py` checks two consistent positive observations in three recent samples, shared motion and an unambiguous bike match. It tracks the driver and passenger separately. See `backend/tests/test_passage.py`. |
+| Slow or repeated frames could change the motion decision | `LatestFrames` in `backend/modules/frame_sync.py` keeps bounded per-camera history. Sequence, generation, freshness and capture time control admission. |
+| A single bare head could be attributed to a passing bike | `backend/modules/rider_pipeline.py` checks motorcycle association, motion and rider identity. Short passes can still produce a single-photo review. See `finish_reviews`, `backend/tests/test_passage.py` and `backend/tests/test_review_integrity.py`. |
 | Ten missing database columns and a plate wait could interfere with saving | Use `database/schema.sql` for a fresh database or back up and upgrade an existing one with `python backend/apply_migration.py`. In `backend/app.py`, `analyze_pair` queues results and `save_pending` stores a rider and motorcycle crop before optional plate work. Late OCR cannot overwrite a manually entered plate or a dismissed record. |
 | An online preview could mask a failed detector | Check `/api/health` and the dashboard for model failures, frame age, actual per-camera inference rate, slow processing and storage problems. |
 
-## What was verified
+## Earlier measurements
 
-- 99 automated tests passed on Python 3.11. All dashboard JavaScript files passed Node syntax checks. The offline review was checked in Chromium over loopback at desktop and mobile widths. The Windows launcher and live dashboard still need testing on the target laptop.
 - A 9.23-second moving-camera clip yielded one alert at 8.533 s from 37 samples at 4 samples/s. A shifted start of four source frames yielded no alert. A run at 1 sample/s also missed the foreground rider. The detector missed the visible head in ten consecutive samples and briefly labeled it as helmeted. The review export reproduced the default result. No private footage or images are included here.
 - Both public weights downloaded successfully. On one comparison input the converted single-frame ONNX output matched the original batch entry exactly.
 - [Three controlled replay reports](docs/audit/controlled-replays.json) used seven frames each at 4 FPS. A translated annotated still with bare heads yielded one alert at 0.75 s. A stationary version and a translated helmeted example yielded zero. The two-CPU test host processed 0.36–0.49 samples per wall-clock second. The 4 FPS setting is a sampling target.
@@ -56,7 +74,7 @@ The [original audit](docs/audit/iCapture-helmet-audit.md) and [three-page PDF](d
 
 ## Data handling
 
-Use local detection and keep `.env`, keys, footage, screenshots, model weights and runtime records out of commits. The original repository already tracked 97 evidence JPEGs under `data/`. New ignore rules cannot remove existing files from Git history. Coordinate any removal or history rewrite with the owner. For another assistant without Git access, share a clean source export that omits `data/`, `.artifacts/`, training images and all secrets.
+Use local detection and keep `.env`, keys, footage, screenshots, model weights and runtime records out of commits. The original audit referred to a different upstream repository. Do not import its historical evidence, old database or camera credentials into this project.
 
 ## Helmet checks and citation photos
 

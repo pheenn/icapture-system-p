@@ -1092,7 +1092,9 @@ def cleanup():
     
     logger.info("Shutdown complete")
 
-if __name__ == '__main__':
+def serve(open_browser=False):
+    """Use the same ownership, recovery and shutdown path for both launchers."""
+    global review_journal
     from werkzeug.serving import make_server
     from modules.installation import acquire
     from modules.admin_account import configure_accounts
@@ -1114,6 +1116,9 @@ if __name__ == '__main__':
                 sys.exit('System initialization failed.')
             app.extensions['footage_tests'].start()
             logger.info("Dashboard ready on port %d", FLASK_CONFIG['port'])
+            if open_browser:
+                import webbrowser
+                webbrowser.open(f"http://127.0.0.1:{FLASK_CONFIG['port']}/")
             while not owner.lost.is_set():
                 server.handle_request()
             sys.exit('Database ownership or storage lost. Stopping processing.')
@@ -1121,3 +1126,7 @@ if __name__ == '__main__':
             logger.info("Received shutdown signal")
         finally:
             cleanup()
+
+
+if __name__ == '__main__':
+    serve()

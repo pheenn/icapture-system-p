@@ -96,9 +96,7 @@ class PlateRecognizer:
                 logger.exception(
                     "Plate YOLO unavailable: %s", exc)
         
-        # Ensure storage directory exists
-        os.makedirs(self.storage_dir, exist_ok=True)
-        
+        # The OCR setup probe has no installation owner. Create storage only on save.
         logger.info("PlateRecognizer initialized")
     
     def _detect_plate_regions_opencv(self, frame):

@@ -1,10 +1,42 @@
 # Run iCapture
 
-Run commands from the project root, the folder containing `backend` and `frontend`. Use 64-bit Python 3.11. The dashboard uses MySQL or MariaDB. For an existing deployment, read [storage, backup and restart](docs/audit/recovery.md) before setup or cleanup. This Windows installation runs its database and Python from the ignored `.artifacts` directory. Keep it intact.
+Run commands from the project root, the folder containing `backend` and `frontend`. Choose one setup path. The Windows launcher below handles a new dashboard. [Quick laptop test](#quick-laptop-test) runs one video without a database. [Manual setup](#manual-setup) covers an operator-managed MySQL or MariaDB server.
+
+## New Windows dashboard
+
+On an Intel or AMD 64-bit Windows laptop, install Git and open PowerShell in a writable, private folder with several GB free. Prefer a short path outside cloud sync. If you already cloned the repo, open that folder and run only the last command. Review [model sources](docs/HELMET_SETUP.md) and [plate recognition](docs/PLATE_DEPLOYMENT_DEBUG.md) before downloading weights.
+
+```powershell
+git clone https://github.com/pheenn/icapture-system-p.git
+cd icapture-system-p
+.\Start-iCapture.bat
+```
+
+1. Allow time and internet access for the first run. The launcher checks a pinned uv download, prepares Python 3.11.18, installs CPU PyTorch and the Windows dependencies, and fetches the public detectors, Tesseract if needed, MediaMTX and a [portable MariaDB](https://mariadb.com/docs/server/server-management/install-and-upgrade-mariadb/installing-mariadb/binary-packages/installing-mariadb-windows-zip-packages). No separate XAMPP, frontend server, Node, GPU driver change or manual schema import is needed.
+2. The browser opens [the local dashboard](http://127.0.0.1:5000/). Find `ADMIN_USERNAME` and `ADMIN_PASSWORD` by opening the new `.env` in a local text editor. Keep the file private. Change the initial password in the dashboard. The change persists in `data/runtime/admin.json`. Keep both files. The launcher never prints the login.
+3. Open [health](http://127.0.0.1:5000/api/health) after signing in. Expect `database.healthy=true`, `detection.models_ready=true` and, after full setup, `models.plate` and `models.tesseract` set to `ready`. The empty system says `waiting` or `degraded` until a main camera delivers frames. Try [Footage tests](#footage-tests) with a short authorized video first. Zero alerts can be a valid result. No recording or camera comes with the clone.
+4. Leave the window open. For a **dedicated classroom demo** only, optionally run `.\install_lto.bat` once from the same project in a second clean terminal while the private DB is running. This adds simulated owners and notifications. Without it, owner lookup is unavailable. Keep real records out of this demo.
+5. After active jobs finish, press **Ctrl+C** in the original window. Wait for shutdown. Run **Start-iCapture.bat** again for every subsequent session. It starts the private database, reuses the existing settings and launches the dashboard. Starting `backend/app.py` by itself will leave that database stopped.
+
+### Launcher options
+
+| PowerShell command | Purpose |
+| --- | --- |
+| `.\Start-iCapture.bat -SetupOnly` | Install and check the schema and database login, then shut down the private database. Useful for Codex. |
+| `.\Start-iCapture.bat -NoBrowser` | Run in the terminal without opening a tab. |
+| `.\Start-iCapture.bat -Port 5050` | Use [port 5050](http://127.0.0.1:5050/) for this session if 5000 is occupied. |
+| `.\Start-iCapture.bat -CoreOnly` | Skip optional plate OCR and MediaMTX downloads. Helmet and motorcycle analysis and **Footage tests** still work. Rerun without this flag to add the optional components. It leaves already installed components enabled. |
+
+### If setup stops
+
+- Retry the same command after reconnecting. Verify free space, proxy settings and access to PyPI, GitHub, the PyTorch CPU index, MariaDB, Hugging Face and conda-forge. On a restricted connection you can put the original, checksum-matching detector files and OCR packages listed in the [model](docs/HELMET_SETUP.md) and [plate](docs/PLATE_DEPLOYMENT_DEBUG.md) guides in `local/model-sources/`. If this folder exists the launcher uses it for model setup. Python packages and the database and relay ZIP files are separate downloads. Keep checksum checks enabled.
+- Read the first failing command. If only an optional download failed, try `-CoreOnly`. If Windows reports a missing native runtime DLL, check the installed Microsoft Visual C++ x64 runtime. For database startup errors inspect `local/mariadb.log` and check that another launcher is not running. Open a clean terminal if inherited environment variables override the target.
+- A fresh setup chooses an available loopback database port once. The private database and its local admin key live under `local/instance/`. The launcher uses `local/python/` and `.venv/`. Keep the checkout in its original location. Preserve `.env`, the whole instance, `data/`, any external archive and their matching markers together. Only take a file copy after stopping all writers and verifying database shutdown. For a logical backup, keep the DB running with the app stopped and follow the [recovery guide](docs/audit/recovery.md) for a matching dump tool. A source clone cannot recover records.
+- If you see an existing or incomplete installation warning, check which checkout you opened. Use a separate clone for a fresh start. Never delete an existing database, key, marker or configuration to clear a warning. The original host at the time of the audit used `.artifacts/mariadb` and `.artifacts/python`. That host follows the [manual restart procedure](docs/audit/recovery.md), independent of the new launcher.
 
 ## Quick laptop test
 
-Extract the ZIP first. Use a writable location such as a folder under Documents. Keep your footage outside the repository or in the ignored `local/` folder. Choose a short constant-frame-rate video for the first test.
+Use the cloned folder or extract the ZIP first. Keep your footage outside the repository or in the ignored `local/` folder. Choose a short constant-frame-rate video for the first test.
 
 - **Windows** — Double-click `Try-iCapture.bat` or run `.\Try-iCapture.bat "C:\Videos\road.mp4"`. It tries the project environment first. New installations need 64-bit Python 3.11 with Tcl/Tk.
 - **Linux or macOS** — Run `python3.11 try_video.py "/path/to/road.mp4"`. The file picker needs Tk. Pass a path if Tk is unavailable.
@@ -19,7 +51,7 @@ If setup stops, check that you have 64-bit Python 3.11, free disk space and inte
 
 ## Manual setup
 
-For manual video replay alone, complete steps 1 and 2. Continue through step 5 for live camera monitoring.
+If you used **Start-iCapture.bat**, skip to [camera setup](#5-start-monitoring) or [testing a recording](#6-test-with-a-recording) with that launcher still running. For manual video replay alone, complete steps 1 and 2. Continue through step 5 for live camera monitoring with your own database.
 
 ## 1. Create a Python environment
 
@@ -104,7 +136,7 @@ SOURCE database/schema.sql
 
 Alternatively import `database/schema.sql` into an empty installation with a MySQL administration tool. The script creates `icapture_db`. Ensure the account configured in step 3 has access to that database.
 
-The audited schema already has the required tables. Skip migrations for this update. For an older schema that needs an upgrade, stop the app, back up the database and media together, check `.env` and run only the upgrade command with a schema administrator. It adds missing columns, indexes and storage settings. It preserves older pending plate numbers as editable suggestions and clears their previous owner summaries. Previously confirmed numbers survive subsequent upgrades. The LTO demo is optional. The upgrade only changes demo contact data when explicitly run with `--include-simulation` against an installed LTO simulation.
+A fresh schema already has the required tables. For an older schema that needs an upgrade, stop the app, back up the database and media together, check `.env` and run only the upgrade command with a schema administrator. It adds missing columns, indexes and storage settings. It preserves older pending plate numbers as editable suggestions and clears their previous owner summaries. Previously confirmed numbers survive subsequent upgrades. The LTO demo is optional. The upgrade only changes demo contact data when explicitly run with `--include-simulation` against an installed LTO simulation.
 
 ```sh
 python backend/apply_migration.py
@@ -114,13 +146,13 @@ The optional simulation installer `install_lto.bat` uses the configured database
 
 ## 5. Start monitoring
 
-Stop the previous server gracefully before the first updated launch. On this Windows host, use `.\.venv\Scripts\python.exe -B backend\app.py` from the project root. The general command below assumes the project environment is activated.
+If you launched with **Start-iCapture.bat**, go directly to the numbered steps. With an independently running database, stop any previous dashboard gracefully, then use the following command in the activated project environment.
 
 ```sh
 python backend/app.py
 ```
 
-1. Open [the local dashboard](http://127.0.0.1:5000/) and sign in using the credentials from step 3.
+1. Open [the local dashboard](http://127.0.0.1:5000/) and sign in using your installation's credentials.
 2. Under **Cameras**, select **Add camera** or edit the existing registration. Fill in the location and direction. Choose RTSP or HTTP MJPEG. Enter a private IP, the phone application's port and the path separately. Do not put a full URL or credentials in the path. Use HTTP only on a trusted private network because HTTP Basic credentials are not encrypted in transit.
 3. Keep **Active** checked. Leave **Include a plate camera for OCR** unchecked for a single camera. Save and open the dashboard.
 4. Check the detector status, including **Plate YOLO** and **Tesseract**, and wait for fresh camera frames. Open a **Pending** alert. Compare the plate crop with the rider and motorcycle, edit the number if necessary and choose **Confirm plate**. This requests a simulated LTO lookup. Leave uncertain plates unconfirmed. Inspect and approve the rider photo separately before verifying or issuing a citation.
@@ -135,7 +167,7 @@ Run the automated tests with `python -m pytest -q`. They require neither a live 
 
 1. Use the same trusted LAN on both devices. Allow the phone app to use the camera, keep the app active and start its streaming server. Read the current address from the app. A prior IP can change. Do not expose the service through port forwarding.
 2. In VLC choose **Media → Open Network Stream**. Enter the app's RTSP address, for example `rtsp://<phone-ip>:8554/live`, without embedded credentials. Use the exact HTTP video endpoint only for a multipart MJPEG app. A web control page or an occasional snapshot cannot supply a video stream. Check decoding and dropped frames in VLC's media statistics. Close VLC before a dashboard trial if the phone permits only one viewer.
-3. On this Windows installation start the backend from the project root with `.\.venv\Scripts\python.exe backend\app.py` after the database and local models are ready. Stop an older instance gracefully first. The same server serves the dashboard. A separate frontend process is unnecessary. Keep existing credentials and keys. Sign in at [the local dashboard](http://127.0.0.1:5000/).
+3. Start your dashboard once using your installation's normal command. The same server serves the frontend. Keep existing credentials and keys. Sign in at [the local dashboard](http://127.0.0.1:5000/).
 4. For the RTSP example set **Protocol** to **RTSP**, **Port** to `8554` and **Stream Path** to `live`. Use the application's actual values if different. Leave the optional plate camera unchecked unless a real second camera in the same direction is available. **Test Main** requests a reconnect. Wait for fresh decoded frames before concluding that the camera works.
 5. Open [health](http://127.0.0.1:5000/api/health) in the signed-in browser. After warm-up, watch the same camera for at least a minute. In `camera.cameras[id]`, compare `capture_fps`, `preview_fps`, `preview_source_fps`, dimensions and `preview_clients`. `delivered_fps` aggregates server writes across viewers. In `detection.feeds[id]`, check `completed_fps`, `frame_age_p95_ms`, `inference_p95_ms` and `reason`. `models.runtime` reports actual backend and stage timings. Watch `queues.drop_reasons`, database health and `processing.counters`. Do not add rates from several cameras to describe a single one.
 6. Aim the phone at a millisecond stopwatch. Photograph the real clock and the dashboard in the same shot at least ten times. Subtract displayed time from current time and compare with VLC using the same setup. This includes source buffering and browser delay. Backend frame age starts at successful decode. If both players show the same color corruption or delay, check the phone encoder, stream resolution, Wi-Fi, temperature and VLC caching before tuning inference.
@@ -179,7 +211,7 @@ For tuning and rollback see [the performance handoff](docs/PERFORMANCE_OPTIMIZAT
 6. Watch one pass at the recorded speed or select **Stop Replay** to cancel. Dual replay plays the common interval and stops both feeds when either recording ends. For a flagged rider, iCapture checks the rear view starting at the first qualifying helmet observation, even if the best rider photo comes later. If two motorcycles could share the same plate capture window, iCapture leaves the plate unassigned.
 7. **View last replay** opens the annotated video and private alerts under **Footage tests**. Dual reviews show the helmet view on the left and the plate view on the right. The seven-day test retention period applies to results. The selected files stay available until replaced.
 
-Use the dashboard controls for private tests. A manual publisher to a registered camera such as `rtsp://127.0.0.1:8554/test` can still create live incidents. Live camera counts and connection warnings refer to registered cameras independently of the replay.
+Use the dashboard controls for private tests. The legacy loopback registration at port 8554 and path `/test` is excluded from live processing. Publishing test footage to other active camera registrations can create live incidents. Live camera counts and connection warnings refer to registered cameras independently of the replay.
 
 For a timing check, use recordings of the same pass and verify a shared event visually after auto-sync. Two separately staged passes can exercise the detectors and dashboard, but cannot verify that the rear plate belongs to the rider seen by the first camera. Compare any suggested number with the saved plate crop.
 

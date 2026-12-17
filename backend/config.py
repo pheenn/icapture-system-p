@@ -396,7 +396,7 @@ EVIDENCE_STORAGE_CONFIG = {
 # ============================================
 FLASK_CONFIG = {
     'host': os.getenv('FLASK_HOST', '127.0.0.1'),
-    'port': 5000,
+    'port': _bounded_env_number('FLASK_PORT', 5000, 1024, 65535, int),
     'debug': False,
     'threaded': True,
     'secret_key': os.getenv('SECRET_KEY') or secrets.token_hex(32)
@@ -404,7 +404,7 @@ FLASK_CONFIG = {
 
 # CORS settings
 CORS_CONFIG = {
-    'origins': ['http://localhost:5000', 'http://127.0.0.1:5000'],
+    'origins': [f"http://{host}:{FLASK_CONFIG['port']}" for host in ('localhost', '127.0.0.1')],
     'methods': ['GET', 'POST', 'PUT', 'DELETE'],
     'allow_headers': ['Content-Type', 'Authorization']
 }

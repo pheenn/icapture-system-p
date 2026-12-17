@@ -85,7 +85,7 @@ def capture_build(destination):
                     '.py', '.cjs', '.js', '.css', '.sql', '.html', '.svg', '.webp', '.png', '.ico',
                     '.bat', '.ps1', '.md', '.ini', '.lock', '.txt', '.example'}
                     and 'models' not in file.relative_to(ROOT).parts
-                    and (file.suffix != '.txt' or file.name.startswith('requirements'))):
+                    and (file.suffix != '.txt' or file.name.startswith(('requirements', 'constraints')))):
                 bundle.write(file, file.relative_to(ROOT))
     inputs = [*ROOT.glob('backend/*.pt'), ROOT / 'local/camera-test/mediamtx.exe',
               ROOT / 'local/camera-test/LICENSE']
@@ -93,7 +93,7 @@ def capture_build(destination):
                   if p.suffix in {'.pt', '.onnx', '.xml', '.bin', '.json', '.yaml'})
     inputs.extend((ROOT / 'local/ocr').rglob('*'))
     python = Path(sys.base_prefix).resolve()
-    if python.is_relative_to((ROOT / '.artifacts/python').resolve()):
+    if any(python.is_relative_to((ROOT / parent).resolve()) for parent in ('.artifacts/python', 'local/python')):
         inputs.extend(python.rglob('*'))
     assets = {}
     with ZipFile(destination / 'runtime.zip', 'x', compression=ZIP_DEFLATED, compresslevel=1) as bundle:

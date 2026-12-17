@@ -2,13 +2,29 @@
 
 A BSIT capstone for the Municipality of Odiongan Traffic Management System. iCapture flags possible motorcycle riders without helmets for a reviewer. It can work with one fixed wide-angle RTSP camera. A second camera and plate recognition are optional.
 
-[Start here for the engineering handoff](HANDOFF.md) · [Install and run iCapture](HOW_TO_RUN.md) · [Models, calibration and field testing](docs/HELMET_SETUP.md)
+## Start on a new Windows laptop
+
+Use an Intel or AMD 64-bit Windows laptop with Git, internet access, several GB of free space and a private, writable folder. Run these commands in PowerShell.
+
+```powershell
+git clone https://github.com/pheenn/icapture-system-p.git
+cd icapture-system-p
+.\Start-iCapture.bat
+```
+
+The first run prepares Python 3.11, CPU inference, the public models, OCR, the replay server and an empty local MariaDB database. Leave the window open. Sign in at [the dashboard](http://127.0.0.1:5000/) with the new `ADMIN_USERNAME` and `ADMIN_PASSWORD` from your private `.env`. Try **Footage tests** with a recording you have permission to use. Press **Ctrl+C** to stop. Double-click **Start-iCapture.bat** next time.
+
+**Using Codex?** Open the cloned folder as the workspace. [AGENTS.md](AGENTS.md) gives Codex the project context. A useful first prompt is “Set up this fresh clone, verify the dashboard and tests, then tell me what needs my camera or recording. Keep all credentials private.”
+
+Git carries the code and setup instructions. Each laptop gets fresh keys, a new login and empty histories. The original database, camera registrations, footage, evidence, model binaries and chat history stay off Git. For existing installations, other operating systems or interrupted downloads, use [the run guide](HOW_TO_RUN.md).
+
+[Engineering handoff](HANDOFF.md) · [Install and run iCapture](HOW_TO_RUN.md) · [Models, calibration and field testing](docs/HELMET_SETUP.md)
 
 See the [performance handoff and measured results](docs/PERFORMANCE_OPTIMIZATION_HANDOFF.md) for the current camera pipeline, backend comparisons, replay commands and limits. The live dashboard accepts private RTSP and multipart HTTP MJPEG sources. Logged review candidates still require human verification.
 
 ## Try a video on your laptop
 
-1. Install 64-bit Python 3.11. [Download the project](https://github.com/pheenn/icapture-system-p/archive/refs/heads/main.zip) and extract it to a writable folder.
+1. Use the installation above or install 64-bit Python 3.11 and clone this project to a writable folder.
 2. On Windows, double-click **Try-iCapture.bat**. On Linux or macOS, run `python3.11 try_video.py` from that folder.
 3. Select a local video. The first run needs internet access for dependencies and the [public models](docs/HELMET_SETUP.md). Leave the terminal open while the clip processes.
 4. A local review page opens with the annotated video and any alert images. Reopen it from `local/reviews/<run>/index.html`. To try another clip, run the launcher again.
@@ -33,6 +49,8 @@ On one short moving-camera clip, the public models flagged the foreground rider 
 
 | Path | Purpose |
 | --- | --- |
+| `AGENTS.md` and `HANDOFF.md` | Instructions for Codex, architecture, known limits and next experiments |
+| `Start-iCapture.bat` | First setup and repeat launch for a new Windows x64 installation |
 | `backend/app.py` | Flask app and capture, inference, logging and optional plate workers |
 | `backend/setup_models.py` | Opt-in model download with pinned SHA-256 checks |
 | `try_video.py` | Laptop setup, video selection and local review |
