@@ -34,7 +34,11 @@ class ReviewStore:
 
     def save(self, data):
         image = data['rider_image_path'].removeprefix('/api/images/')
-        if (self.root / image).stat().st_size != data['evidence_size']:
+        views = data.get('rider_views', ())
+        # Only the primary JPEG is on disk. The row size includes secondary views.
+        primary = (self.root / image).read_bytes()
+        size = len(primary) + sum(len(view.jpeg) for view in views[1:])
+        if size != data['evidence_size'] or (views and primary != views[0].jpeg):
             raise ValueError('Unexpected evidence size')
         with self.db:
             return self.db.execute('INSERT INTO reviews VALUES (?,?,?,?)', (
@@ -42,6 +46,14 @@ class ReviewStore:
 
     def check_recent_violation(self, *args, **kwargs):
         return False
+
+
+def recorded_cameras(cameras, ids):
+    """Supply the same local registrations to preview and worker reconciliation."""
+    rows = [dict(camera_id=key, camera_type='wide_angle', location='benchmark',
+                 active_status=1, ip_address='127.0.0.1', rtsp_port=8554, rtsp_path=key)
+            for key in ids]
+    return patch.object(cameras, 'execute_query', return_value=rows)
 
 
 class PacedVideo:
@@ -138,7 +150,10 @@ def benchmark(args, root):
         if helmet.error or moto.error:
             raise RuntimeError(helmet.error or moto.error)
         result['models'] = [moto.backend, helmet.backend]
-        system.pipeline = system.RiderPipeline(moto, publish=manager.publish_observations)
+        options = {}
+        if hasattr(system, 'local_photo_verifier'):
+            options['verify_heads'] = system.local_photo_verifier(helmet)
+        system.pipeline = system.RiderPipeline(moto, publish=manager.publish_observations, **options)
         cap = cv2.VideoCapture(str(args.video))
         ok, frame = cap.read()
         cap.release()
@@ -188,6 +203,7 @@ def benchmark(args, root):
     with ExitStack() as stack:
         stack.callback(repo.db.close)
         worker = cameras.RTSPCameraWorker
+        stack.enter_context(recorded_cameras(cameras, ids))
         stack.enter_context(patch.object(worker, '_open_capture', staticmethod(open_local)))
         stack.enter_context(patch.object(worker, '_run_heartbeat', lambda self: None))
         stack.enter_context(patch.object(system, 'check_database_health', lambda: {'healthy': True}))
@@ -200,17 +216,17 @@ def benchmark(args, root):
         stack.callback(server.server_close)
         stack.callback(server.shutdown)
         stack.callback(manager.stop_all)
+        if args.test == 'B':
+            manager.start_active()
+        else:
+            system.start_processing()
+            stack.callback(system.stop_processing)
         for key in ids:
-            manager.start(dict(camera_id=key, camera_type='wide_angle', location='benchmark',
-                               ip_address='127.0.0.1', rtsp_port=8554, rtsp_path=key))
             for n in range(args.clients):
                 viewer = threading.Thread(target=consume, daemon=True, args=(
                     server.server_port, key, token, stop, counts, key + '-' + str(n)))
                 viewer.start()
                 viewers.append(viewer)
-        if args.test != 'B':
-            system.start_processing()
-            stack.callback(system.stop_processing)
         stack.callback(stop.set)
         time.sleep(args.warmup)
         if args.browser:

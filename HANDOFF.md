@@ -34,7 +34,9 @@ For the dashboard UI probe, install Node and resolve `playwright-core` locally. 
 
 ### Transfer checks performed
 
-A separate Windows checkout used a fresh 64-bit Python 3.11 environment and 67 packages. The launcher used cache copies of downloaded packages, pinned model sources and verified ZIP files. All 320 Python tests passed with MediaMTX present. The reader-state and desktop/mobile replay controls passed. A private MariaDB 11.4.14 instance started with 10 application tables and no cameras. The dashboard passed login, real CPU model initialization, plate inference, the English OCR probe, synthetic recording upload, review playback retrieval, shutdown and restart. The separate demo installer created 15 simulated owners and refused a repeat install.
+A separate Windows checkout used a fresh 64-bit Python 3.11 environment and 67 packages. The launcher used cached packages, pinned model sources and verified ZIP files. All 322 Python tests passed with MediaMTX present. The reader-state, desktop/mobile replay controls and browser preview checks passed. A synthetic recording exercised the CLI review export and both benchmark commands above without a live database or camera.
+
+A private MariaDB 11.4.14 instance started with 10 application tables and no cameras. The dashboard passed login, real CPU model initialization, plate inference, the English OCR probe, synthetic recording upload, review MP4 retrieval, shutdown and restart. The separate demo installer created 15 simulated owners and refused a repeat install.
 
 The receiving laptop, an entirely uncached network installation, a live camera, real plate accuracy and field performance still need validation. Follow [the field evaluation guide](docs/HELMET_SETUP.md#measure-field-performance) on independently labeled passes. Keep a human reviewer in the loop.
 

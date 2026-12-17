@@ -14,6 +14,39 @@ from modules.ip_camera_manager import IPCameraManager, RTSPCameraWorker
 from utils import performance
 
 
+def test_stream_benchmark_uses_recordings_on_every_registry_refresh(monkeypatch):
+    from benchmark_stream import recorded_cameras
+    from modules import ip_camera_manager as cameras
+
+    monkeypatch.setattr(cameras, 'execute_query', lambda *a, **kw: pytest.fail('Live registry lookup'))
+    manager = IPCameraManager()
+    started = []
+    monkeypatch.setattr(manager, 'start', started.append)
+    with recorded_cameras(cameras, ['bench-0', 'bench-1']):
+        manager.start_active()
+        manager.start_active()
+    assert [row['rtsp_path'] for row in started] == ['bench-0', 'bench-1'] * 2
+    assert all(row['ip_address'] == '127.0.0.1' for row in started)
+
+
+def test_stream_benchmark_validates_complete_review_size(tmp_path):
+    from benchmark_stream import ReviewStore
+
+    store = ReviewStore(tmp_path)
+    try:
+        (tmp_path / 'primary.jpg').write_bytes(b'first')
+        event = dict(rider_image_path='primary.jpg', violation_code='test', camera_id='bench-0',
+                     evidence_size=11, rider_views=[SimpleNamespace(jpeg=b'first'), SimpleNamespace(jpeg=b'second')])
+        assert store.save(event) == 1
+        with pytest.raises(ValueError):
+            store.save(dict(event, evidence_size=5))
+        (tmp_path / 'primary.jpg').write_bytes(b'wrong')
+        with pytest.raises(ValueError):
+            store.save(event)
+    finally:
+        store.db.close()
+
+
 def sample(camera, seq, generation=1, captured=None):
     return FramePair(np.zeros((2, 2, 3), np.uint8), None, time.time(), camera_info={
         'camera_id': camera, 'sequence': seq, 'generation': generation,
