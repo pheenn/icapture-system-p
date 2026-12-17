@@ -174,6 +174,7 @@ class ConsecutiveFrameVerifier:
         self.required_frames = required_frames
         self.time_window = time_window
         self.detection_buffer: Dict[str, deque] = {}
+        self._next_cleanup = 0.0
         
         logger.info(f"ConsecutiveFrameVerifier initialized ({required_frames} frames, {time_window}s window)")
     
@@ -187,10 +188,17 @@ class ConsecutiveFrameVerifier:
         Returns:
             True if detection is verified (enough consecutive frames)
         """
+        now = time.monotonic()
+        if now >= self._next_cleanup:
+            self._next_cleanup = now + self.time_window
+            self.detection_buffer = {
+                key: samples for key, samples in self.detection_buffer.items()
+                if samples and now - samples[-1] < self.time_window
+            }
         if tracking_key not in self.detection_buffer:
             self.detection_buffer[tracking_key] = deque(maxlen=self.required_frames)
         
-        self.detection_buffer[tracking_key].append(time.time())
+        self.detection_buffer[tracking_key].append(now)
         
         # Check if we have enough frames
         if len(self.detection_buffer[tracking_key]) >= self.required_frames:
@@ -210,6 +218,15 @@ class ConsecutiveFrameVerifier:
             del self.detection_buffer[tracking_key]
 
 
+def _locked(method):
+    from functools import wraps
+    @wraps(method)
+    def serialized(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return serialized
+
+
 class DuplicationChecker:
     """
     Prevents duplicate violations within time window
@@ -225,7 +242,10 @@ class DuplicationChecker:
         """
         self.time_window = time_window
         self.db_repository = db_repository
+        from threading import RLock
+        self._lock = RLock()
         self.recent_violations: Dict[str, float] = {}  # In-memory cache
+        self._next_cleanup = 0.0
         
         logger.info(f"DuplicationChecker initialized ({time_window}s window)")
     
@@ -236,6 +256,7 @@ class DuplicationChecker:
         except Exception:
             return self.time_window
 
+    @_locked
     def is_duplicate(self, plate_number: Optional[str], camera_id: Optional[str] = None, tracking_id: Optional[str] = None) -> bool:
         """
         Check if violation is duplicate within configurable cooldown window.
@@ -259,7 +280,9 @@ class DuplicationChecker:
             return False
         
         cooldown = self.get_effective_cooldown()
-        current_time = time.time()
+        current_time = time.monotonic()
+        if current_time >= self._next_cleanup:
+            self.cleanup(cooldown)
 
         # Check in-memory cache first
         if tracking_key in self.recent_violations:
@@ -280,6 +303,7 @@ class DuplicationChecker:
         
         return False
     
+    @_locked
     def mark_logged(self, plate_number: Optional[str], camera_id: Optional[str] = None, tracking_id: Optional[str] = None):
         """Mark every available identity used before and after enrichment.
 
@@ -296,17 +320,20 @@ class DuplicationChecker:
         # available. Otherwise it would suppress other riders on the same road.
         if camera_id and not (tracking_id and tracking_id.strip()):
             tracking_keys.add(f"CAM_{camera_id}")
-        logged_at = time.time()
+        logged_at = time.monotonic()
         for tracking_key in tracking_keys:
             self.recent_violations[tracking_key] = logged_at
     
-    def cleanup(self):
+    @_locked
+    def cleanup(self, cooldown=None):
         """Remove expired entries from cache based on effective cooldown"""
-        cooldown = self.get_effective_cooldown()
-        current_time = time.time()
+        if cooldown is None:
+            cooldown = self.get_effective_cooldown()
+        current_time = time.monotonic()
+        self._next_cleanup = current_time + max(1, cooldown)
         expired = [
             key for key, timestamp in self.recent_violations.items()
-            if (current_time - timestamp) > cooldown
+            if (current_time - timestamp) >= cooldown
         ]
         for key in expired:
             del self.recent_violations[key]
@@ -502,13 +529,14 @@ class ViolationManager:
 # Factory Function (Convenience)
 # ============================================
 
-def get_violation_manager(db_manager, config=None) -> ViolationManager:
+def get_violation_manager(db_manager=None, config=None, *, repository=None) -> ViolationManager:
     """
     Create ViolationManager with default configuration
     
     Args:
-        db_manager: Database manager instance
+        db_manager: Live database manager when no repository is supplied
         config: Optional configuration overrides
+        repository: Isolated event repository, such as one recording's test results
     
     Returns:
         Configured ViolationManager
@@ -529,7 +557,8 @@ def get_violation_manager(db_manager, config=None) -> ViolationManager:
         time_window=5.0
     )
     
-    repository = DatabaseViolationRepository(db_manager)
+    if repository is None:
+        repository = DatabaseViolationRepository(db_manager)
     
     deduplicator = DuplicationChecker(
         time_window=config.get('duplicate_window', 60),

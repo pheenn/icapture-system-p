@@ -60,6 +60,11 @@ def run_migration(include_simulation=False):
             print(f"Added camera index: {idx_name}")
 
     columns_to_add = [
+        ('plate_suggestion', 'VARCHAR(20) DEFAULT NULL'),
+        ('plate_confirmed_at', 'DATETIME DEFAULT NULL'),
+        ('plate_confirmed_by', 'VARCHAR(100) DEFAULT NULL'),
+        ('review_reason', 'VARCHAR(32) DEFAULT NULL'),
+        ('head_blur_warning', 'BOOLEAN DEFAULT FALSE'),
         ('lto_owner_name', 'VARCHAR(255) DEFAULT NULL'),
         ('lto_lookup_status', "ENUM('found','not_found','not_checked') DEFAULT 'not_checked'"),
         ('lto_document_status', 'VARCHAR(50) DEFAULT NULL'),
@@ -85,6 +90,14 @@ def run_migration(include_simulation=False):
             print(f"✓ Added column: {col_name}")
         else:
             print(f"- Column exists: {col_name}")
+
+    # A pending number predating this release might be an OCR guess. Preserve
+    # it for review. A second upgrade must not undo an officer's decision.
+    cursor.execute("""UPDATE violations SET plate_suggestion=plate_number, plate_number=NULL,
+                      lto_owner_name=NULL, lto_lookup_status='not_checked',
+                      lto_document_status=NULL, lto_has_unpaid_fines=FALSE
+                      WHERE status='pending' AND plate_number IS NOT NULL
+                      AND plate_confirmed_at IS NULL""")
 
     indexes_to_add = [
         ('idx_evidence_status', 'evidence_status'),
@@ -157,9 +170,25 @@ def run_migration(include_simulation=False):
     """)
     print("✓ Verified table: audit_logs")
 
+    # Use the same idempotent table definitions as a fresh installation.
+    schema = (backend_dir.parent / 'database/schema.sql').read_text(encoding='utf-8')
+    for statement in schema.split('-- Approved citation photos\n', 1)[1].split(';'):
+        if statement.strip():
+            cursor.execute(statement)
+    cursor.execute("SHOW COLUMNS FROM rider_review_photos LIKE 'context_only'")
+    if not cursor.fetchone():
+        cursor.execute("ALTER TABLE rider_review_photos ADD COLUMN context_only BOOLEAN NOT NULL DEFAULT FALSE")
+    for column, definition in [('review_reason', 'VARCHAR(32)'), ('blur_warning', 'BOOLEAN DEFAULT FALSE'),
+                               ('photos', 'TEXT'), ('plate_image', 'VARCHAR(48)'),
+                               ('plate_suggestion', 'VARCHAR(20)'), ('ocr_confidence', 'DOUBLE PRECISION')]:
+        cursor.execute("SHOW COLUMNS FROM footage_test_alerts LIKE %s", (column,))
+        if not cursor.fetchone():
+            cursor.execute(f"ALTER TABLE footage_test_alerts ADD COLUMN {column} {definition}")
     conn.commit()
     cursor.close()
     conn.close()
+    from modules.citation_photos import preserve_existing_citations
+    preserve_existing_citations()
     print("🎉 Storage migration successfully applied!")
 
 def migrate_simulation(cursor):

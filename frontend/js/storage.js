@@ -14,6 +14,23 @@ function formatBytes(bytes, decimals = 2) {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
 }
 
+function storageNotice(section, retry, error) {
+    const notices = document.getElementById('storageErrors');
+    const id = 'storage-notice-'+section.toLowerCase().replaceAll(' ','-');
+    document.getElementById(id)?.remove();
+    if (!error) return;
+    const row = document.createElement('div');
+    row.id = id;
+    row.textContent = section+' could not be loaded. ';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'text-button';
+    button.textContent = 'Retry';
+    button.onclick = () => retry();
+    row.append(button);
+    notices.append(row);
+}
+
 async function loadStoragePageData() {
     try {
         await Promise.all([
@@ -30,7 +47,7 @@ async function loadStoragePageData() {
 // ========== STORAGE STATUS & MONITORING ==========
 async function fetchStorageStatus() {
     try {
-        const response = await fetch('/api/storage/status');
+        const response = await window.iCaptureAuth.fetch('/api/storage/status');
         if (!response.ok) {
             if (response.status === 401) {
                 window.location.href = '/admin_login.html';
@@ -42,9 +59,11 @@ async function fetchStorageStatus() {
         const data = await response.json();
         if (!data.success) throw new Error(data.error || 'Failed to fetch status');
 
+        storageNotice('Disk usage',fetchStorageStatus);
         renderStorageOverview(data);
     } catch (error) {
-        console.error('Failed to load storage status:', error);
+        storageNotice('Disk usage',fetchStorageStatus,error);
+        document.getElementById('storageAlertBanner').hidden = true;
     }
 }
 
@@ -57,30 +76,23 @@ function renderStorageOverview(data) {
     // 1. Alert Banner
     const banner = document.getElementById('storageAlertBanner');
     if (banner) {
+        banner.hidden = false;
         banner.className = `storage-banner banner-${level}`;
-        let bannerIcon = '✅';
-        let bannerTitle = 'Storage Operational';
-        let bannerMsg = 'Disk capacity and evidence storage are within healthy operational thresholds.';
-
-        if (level === 'emergency') {
-            bannerIcon = '🚨';
-            bannerTitle = 'EMERGENCY: Storage Capacity Critical (≥95%)';
-            bannerMsg = 'Automated purge of expired evidence has run. External storage expansion or administrator cleanup recommended immediately.';
-        } else if (level === 'critical') {
-            bannerIcon = '⚠️';
-            bannerTitle = 'CRITICAL: High Storage Consumption (≥90%)';
-            bannerMsg = 'System disk usage is critically high. Archive and cleanup policies should be reviewed.';
-        } else if (level === 'warning') {
-            bannerIcon = '⚡';
-            bannerTitle = 'WARNING: Storage Threshold Approaching (≥80%)';
-            bannerMsg = 'Storage consumption is elevated. Managed lifecycle archiving is active.';
-        }
-
+        const titles = {normal:'Disk capacity is healthy', warning:'Disk usage warning',
+            critical:'Disk usage is critical', emergency:'Disk capacity emergency'};
+        const bannerTitle = titles[level] || 'Disk usage';
+        const bannerMsg = disk.usage_percent+'% of disk capacity is in use. '+(
+            level === 'normal' ? 'Usage is within the configured thresholds.' :
+                'Review evidence retention and available disk space.');
         banner.innerHTML = `
-            <div class="banner-icon">${bannerIcon}</div>
+            <span class="capacity-dot" aria-hidden="true"></span>
             <div class="banner-content">
                 <h4>${bannerTitle}</h4>
                 <p>${bannerMsg}</p>
+                ${typeof data.preserve_new === 'boolean' ? `<p>New evidence ${data.preserve_new ? 'starts on hold' : 'follows retention dates'}.
+                    Automatic archive ${data.auto_archive ? 'on' : 'off'}, automatic cleanup ${data.auto_cleanup ? 'on' : 'off'}.
+                    Emergency processing respects both settings and existing holds.</p>`
+                    : '<p>Restart the updated server to see the effective retention policy and inspect storage.</p>'}
             </div>
             ${data.archive_on_different_volume ? '<span class="badge badge-secondary" style="margin-left:auto;">Separate Archive Volume Detected</span>' : ''}
         `;
@@ -133,8 +145,8 @@ function renderStorageOverview(data) {
         if (forecastObsDaysEl) forecastObsDaysEl.textContent = `Based on ${forecast.observation_calendar_days} calendar days (${forecast.managed_violations_in_period} violations)`;
         if (forecastDisclaimerEl) forecastDisclaimerEl.textContent = forecast.disclaimer;
     } else {
-        if (forecastDaysEl) forecastDaysEl.textContent = 'Gathering Data...';
-        if (forecastDailyRateEl) forecastDailyRateEl.textContent = 'Calculating rate...';
+        if (forecastDaysEl) forecastDaysEl.textContent = 'Insufficient history';
+        if (forecastDailyRateEl) forecastDailyRateEl.textContent = 'Awaiting evidence history';
         if (forecastObsDaysEl) forecastObsDaysEl.textContent = forecast.reason || 'Minimum 3 managed records required.';
         if (forecastDisclaimerEl) forecastDisclaimerEl.textContent = 'Forecast requires observation history before computing days remaining.';
     }
@@ -143,11 +155,12 @@ function renderStorageOverview(data) {
 // ========== HISTORICAL STATISTICS ==========
 async function fetchStorageStats() {
     try {
-        const response = await fetch('/api/storage/statistics');
-        if (!response.ok) return;
+        const response = await window.iCaptureAuth.fetch('/api/storage/statistics');
+        if (!response.ok) throw new Error('Request failed');
         const result = await response.json();
-        if (!result.success) return;
+        if (!result.success) throw new Error('Request failed');
 
+        storageNotice('Storage history',fetchStorageStats);
         const data = result.data;
         const totalGenEl = document.getElementById('statTotalGenerated');
         const avgPerViolEl = document.getElementById('statAvgPerViolation');
@@ -159,18 +172,25 @@ async function fetchStorageStats() {
         if (thisMonthEl) thisMonthEl.textContent = formatBytes(data.this_month_generated);
         if (managedCountEl) managedCountEl.textContent = data.managed_violations_count.toLocaleString();
     } catch (e) {
-        console.error('Failed to load historical storage stats:', e);
+        storageNotice('Storage history',fetchStorageStats,e);
     }
 }
 
 // ========== STORAGE SETTINGS ==========
 async function fetchStorageSettings() {
+    const form = document.getElementById('storageSettingsForm');
+    if (form.dataset.dirty) return;
+    document.getElementById('saveStorageSettingsBtn').disabled = true;
     try {
-        const response = await fetch('/api/storage/settings');
-        if (!response.ok) return;
+        const response = await window.iCaptureAuth.fetch('/api/storage/settings');
+        if (!response.ok) throw new Error('Request failed');
         const result = await response.json();
-        if (!result.success) return;
+        if (!result.success) throw new Error('Request failed');
 
+        storageNotice('Storage policy',fetchStorageSettings);
+        document.getElementById('policyFields').disabled = false;
+        document.getElementById('saveStorageSettingsBtn').disabled = false;
+        if (form.dataset.dirty) return;
         const s = result.data;
         setInputValue('setting_retention_days', s.retention_days);
         setInputValue('setting_archive_retention_days', s.archive_retention_days);
@@ -187,7 +207,9 @@ async function fetchStorageSettings() {
         setCheckboxValue('setting_auto_cleanup', s.auto_cleanup_enabled);
         setCheckboxValue('setting_image_compression', s.image_compression_enabled);
     } catch (e) {
-        console.error('Failed to load storage settings:', e);
+        storageNotice('Storage policy',fetchStorageSettings,e);
+        document.getElementById('policyFields').disabled = !form.dataset.dirty;
+        document.getElementById('saveStorageSettingsBtn').disabled = !form.dataset.dirty;
     }
 }
 
@@ -236,7 +258,7 @@ async function saveStorageSettings(e) {
     }
 
     try {
-        const response = await fetch('/api/storage/settings', {
+        const response = await window.iCaptureAuth.fetch('/api/storage/settings', {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
@@ -244,7 +266,8 @@ async function saveStorageSettings(e) {
 
         const result = await response.json();
         if (result.success) {
-            showToast('Storage settings updated successfully!', 'success');
+            delete document.getElementById('storageSettingsForm').dataset.dirty;
+            showToast('Storage policy saved.', 'success');
             await loadStoragePageData();
         } else {
             showToast(result.error || 'Failed to save storage settings', 'error');
@@ -266,7 +289,7 @@ async function runManualArchive() {
     if (btn) { btn.disabled = true; btn.textContent = 'Archiving...'; }
 
     try {
-        const res = await fetch('/api/storage/archive', { method: 'POST' });
+        const res = await window.iCaptureAuth.fetch('/api/storage/archive', { method: 'POST' });
         const data = await res.json();
         if (data.success) {
             showToast(`Archived ${data.archived_count} violations (${formatBytes(data.archived_bytes)} reclaimed)`, 'success');
@@ -277,17 +300,17 @@ async function runManualArchive() {
     } catch (err) {
         showToast('Network error during archive trigger', 'error');
     } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '📦 Run Archive Now'; }
+        if (btn) { btn.disabled = false; btn.textContent = 'Run Archive Now'; }
     }
 }
 
 async function runManualCleanup() {
-    if (!confirm('Run recoverable cleanup now? Quarantines and removes evidence past archive retention.')) return;
+    if (!confirm('Delete evidence files past their archive retention period? The incident records will be retained.')) return;
     const btn = document.getElementById('manualCleanupBtn');
     if (btn) { btn.disabled = true; btn.textContent = 'Cleaning...'; }
 
     try {
-        const res = await fetch('/api/storage/cleanup', { method: 'POST' });
+        const res = await window.iCaptureAuth.fetch('/api/storage/cleanup', { method: 'POST' });
         const data = await res.json();
         if (data.success) {
             showToast(`Safely expired ${data.deleted_count} evidence files (${formatBytes(data.deleted_bytes)} freed)`, 'success');
@@ -298,20 +321,29 @@ async function runManualCleanup() {
     } catch (err) {
         showToast('Network error during cleanup trigger', 'error');
     } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '🧹 Run Cleanup Now'; }
+        if (btn) { btn.disabled = false; btn.textContent = 'Run Cleanup Now'; }
     }
 }
 
 async function runManualReconcile() {
     const btn = document.getElementById('manualReconcileBtn');
-    if (btn) { btn.disabled = true; btn.textContent = 'Reconciling...'; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Inspecting...'; }
 
     try {
-        const res = await fetch('/api/storage/reconcile', { method: 'POST' });
+        const res = await window.iCaptureAuth.fetch('/api/storage/inspect', { method: 'POST' });
         const data = await res.json();
         if (data.success) {
-            const count = (data.reconciled_issues || []).length;
-            showToast(`Reconciliation complete. ${count} item(s) resolved.`, 'success');
+            const issues = data.reconciled_issues || [];
+            const count = issues.length;
+            const report = document.getElementById('inspectionReport');
+            report.hidden = !count;
+            report.querySelector('summary').textContent = count + ' storage issue(s) to review';
+            report.querySelector('ul').replaceChildren(...issues.map(issue => {
+                const item = document.createElement('li');
+                item.textContent = issue;
+                return item;
+            }));
+            showToast(`Inspection found ${count} issue(s). No records or files changed.`, 'success');
             await loadStoragePageData();
         } else {
             showToast(data.error || 'Reconciliation failed', 'error');
@@ -319,7 +351,7 @@ async function runManualReconcile() {
     } catch (err) {
         showToast('Network error during reconciliation', 'error');
     } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '🔄 Reconcile Storage'; }
+        if (btn) { btn.disabled = false; btn.textContent = 'Inspect Storage'; }
     }
 }
 
@@ -333,11 +365,12 @@ async function fetchAuditLogs(offset = 0) {
         let url = `/api/storage/audit-log?limit=25&offset=${offset}`;
         if (actionFilter) url += `&action=${encodeURIComponent(actionFilter)}`;
 
-        const response = await fetch(url);
-        if (!response.ok) return;
+        const response = await window.iCaptureAuth.fetch(url);
+        if (!response.ok) throw new Error('Request failed');
         const result = await response.json();
-        if (!result.success) return;
+        if (!result.success) throw new Error('Request failed');
 
+        storageNotice('Audit history',fetchAuditLogs);
         const logs = result.data || [];
         if (logs.length === 0) {
             tbody.innerHTML = '<tr><td colspan="5" class="no-data">No audit log entries found.</td></tr>';
@@ -348,7 +381,7 @@ async function fetchAuditLogs(offset = 0) {
             let detailsText = '';
             try {
                 const parsed = typeof l.details === 'string' ? JSON.parse(l.details) : l.details;
-                detailsText = JSON.stringify(parsed);
+                detailsText = JSON.stringify(parsed) || '';
             } catch (e) {
                 detailsText = l.details || '';
             }
@@ -365,25 +398,16 @@ async function fetchAuditLogs(offset = 0) {
             `;
         }).join('');
     } catch (e) {
-        console.error('Failed to load audit logs:', e);
+        storageNotice('Audit history',fetchAuditLogs,e);
+        tbody.innerHTML = '<tr><td colspan="5" class="empty-line">Audit history unavailable.</td></tr>';
     }
-}
-
-function escapeHtml(str) {
-    if (!str) return '';
-    return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
 }
 
 // ========== PRESERVATION & REVIEW API HELPERS ==========
 async function togglePreservation(violationId, shouldPreserve) {
     try {
         const method = shouldPreserve ? 'POST' : 'DELETE';
-        const res = await fetch(`/api/violations/${violationId}/preserve`, { method });
+        const res = await window.iCaptureAuth.fetch(`/api/violations/${violationId}/preserve`, { method });
         const data = await res.json();
         if (res.ok && data.success) {
             showToast(data.message, 'success');
@@ -401,7 +425,7 @@ async function togglePreservation(violationId, shouldPreserve) {
 async function toggleReview(violationId, shouldReview) {
     try {
         const method = shouldReview ? 'POST' : 'DELETE';
-        const res = await fetch(`/api/violations/${violationId}/review`, { method });
+        const res = await window.iCaptureAuth.fetch(`/api/violations/${violationId}/review`, { method });
         const data = await res.json();
         if (res.ok && data.success) {
             showToast(data.message, 'success');
@@ -425,3 +449,7 @@ window.saveStorageSettings = saveStorageSettings;
 window.fetchAuditLogs = fetchAuditLogs;
 window.togglePreservation = togglePreservation;
 window.toggleReview = toggleReview;
+
+document.getElementById('storageSettingsForm').addEventListener('input', event => {
+    event.currentTarget.dataset.dirty = 'true';
+});

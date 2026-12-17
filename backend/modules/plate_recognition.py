@@ -11,20 +11,53 @@ import sys
 from pathlib import Path
 from datetime import datetime
 import os
+import threading
 
 sys.path.append(str(Path(__file__).parent.parent))
 
-from config import OCR_CONFIG, PLATE_DETECTION_CONFIG, STORAGE_CONFIG
+from config import BASE_DIR, OCR_CONFIG, PLATE_DETECTION_CONFIG, STORAGE_CONFIG
 from modules import evidence_manager
 from utils.logger import get_logger
-from utils.image_processing import preprocess_for_ocr, save_image
+from utils.image_processing import crop_with_margin, preprocess_for_ocr, save_image
 
 logger = get_logger('plate_recognition')
+
+
+def probe_tesseract(command):
+    """Run one English text line at startup, never from the health polling loop."""
+    pytesseract.pytesseract.tesseract_cmd = str(command)
+    if Path(command) == BASE_DIR / 'local/ocr/Library/bin/tesseract.exe':
+        os.environ.setdefault('TESSDATA_PREFIX', str(BASE_DIR / 'local/ocr/share/tessdata'))
+    sample = np.full((95, 360), 255, np.uint8)
+    cv2.putText(sample, '123ABC', (20, 68), cv2.FONT_HERSHEY_SIMPLEX, 2, 0, 3, cv2.LINE_AA)
+    try:
+        text = pytesseract.image_to_string(sample, lang='eng', config='--psm 7', timeout=8)
+        return ''.join(text.split()) == '123ABC'
+    except (OSError, RuntimeError, pytesseract.TesseractNotFoundError) as exc:
+        logger.warning('Tesseract English OCR unavailable: %s', exc)
+        return False
+
+
+def motorcycle_views(pair, head):
+    """Keep only measured views of this bike, detached from the full frames."""
+    if head.get('plate_ambiguous'):
+        return []
+    views = []
+    for sample, observation in [(pair, head), *head.get('other_views', ())][:3]:
+        bike = observation.get('motorcycle_match', {}).get('matched_motorcycle', {})
+        if observation.get('plate_ambiguous') or bike.get('bbox') is None:
+            continue
+        bounds = tuple(int(n) for n in bike['bbox'])
+        crop = crop_with_margin(sample.wide_frame, bounds, .04)
+        if crop.size:
+            views.append(crop.copy())
+    return views
+
 
 class PlateRecognizer:
     """License plate detection and OCR for Philippine plates"""
     
-    def __init__(self, tesseract_cmd=None, min_confidence=0.5):
+    def __init__(self, tesseract_cmd=None, min_confidence=None, *, model_path=None):
         """
         Initialize plate recognizer
         
@@ -32,26 +65,27 @@ class PlateRecognizer:
             tesseract_cmd: Path to tesseract executable
             min_confidence: Minimum OCR confidence (0-1)
         """
-        # Set Tesseract path
-        if tesseract_cmd:
-            pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
-        elif OCR_CONFIG['tesseract_cmd']:
-            pytesseract.pytesseract.tesseract_cmd = OCR_CONFIG['tesseract_cmd']
-        
-        self.min_confidence = min_confidence or OCR_CONFIG['min_confidence']
+        self.ocr_ready = probe_tesseract(tesseract_cmd or OCR_CONFIG['tesseract_cmd'])
+        self.min_confidence = OCR_CONFIG['min_confidence'] if min_confidence is None else min_confidence
+        self._predict_lock = threading.Lock()
         self.ocr_config = OCR_CONFIG['config']
         self.plate_pattern = re.compile(OCR_CONFIG['philippine_plate_pattern'])
         self.storage_dir = STORAGE_CONFIG['plate_dir']
         self.plate_model = None
         self.plate_model_error = None
 
-        if PLATE_DETECTION_CONFIG.get('enabled', True):
+        if model_path is not None or PLATE_DETECTION_CONFIG['enabled']:
             try:
                 from ultralytics import YOLO
-                model_path = Path(PLATE_DETECTION_CONFIG['model_path'])
+                model_path = Path(model_path or PLATE_DETECTION_CONFIG['model_path'])
                 if not model_path.is_file():
                     raise FileNotFoundError(f"Plate model not found: {model_path}")
-                self.plate_model = YOLO(str(model_path))
+                model = YOLO(str(model_path))
+                labels = [re.sub('[^a-z]', '', str(v).lower()) for v in model.names.values()]
+                if model.task != 'detect' or len(labels) != 1 or labels[0] not in (
+                        'licenseplate', 'licenceplate', 'numberplate', 'plate', 'motorcyclelicenseplate'):
+                    raise ValueError('Expected a single-class license plate detector')
+                self.plate_model = model
                 logger.info(
                     "Plate YOLO loaded: %s (classes=%s, conf=%.2f)",
                     model_path,
@@ -60,7 +94,7 @@ class PlateRecognizer:
             except Exception as exc:
                 self.plate_model_error = str(exc)
                 logger.exception(
-                    "Plate YOLO unavailable; OpenCV fallback will be used: %s", exc)
+                    "Plate YOLO unavailable: %s", exc)
         
         # Ensure storage directory exists
         os.makedirs(self.storage_dir, exist_ok=True)
@@ -122,11 +156,13 @@ class PlateRecognizer:
         candidates = []
         if self.plate_model is not None:
             try:
-                results = self.plate_model.predict(
-                    source=frame,
-                    conf=PLATE_DETECTION_CONFIG['confidence_threshold'],
-                    imgsz=PLATE_DETECTION_CONFIG['image_size'],
-                    verbose=False)
+                # Live processing and footage tests share the Ultralytics predictor.
+                with self._predict_lock:
+                    results = self.plate_model.predict(
+                        source=frame,
+                        conf=PLATE_DETECTION_CONFIG['confidence_threshold'],
+                        imgsz=PLATE_DETECTION_CONFIG['image_size'],
+                        verbose=False)
                 frame_h, frame_w = frame.shape[:2]
                 padding_ratio = PLATE_DETECTION_CONFIG.get('crop_padding_ratio', 0.05)
                 for result in results:
@@ -167,73 +203,96 @@ class PlateRecognizer:
         return [candidate[:4] for candidate in self._detect_plate_candidates(frame)]
     
     def preprocess_plate_image(self, plate_img):
-        """
-        Preprocess plate image for OCR
-        
-        Args:
-            plate_img: numpy array (BGR)
-        
-        Returns:
-            Preprocessed image
-        """
+        """Exclude the frame, screws and small legends from single-line OCR."""
+        gray = cv2.cvtColor(plate_img, cv2.COLOR_BGR2GRAY)
+        h, w = gray.shape
+        _, mask = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+        stats = cv2.connectedComponentsWithStats(mask)[2][1:]
+        chars = [(x, y, width, height) for x, y, width, height, area in stats
+                 if .28*h < height < .94*h and .008*w < width < .32*w and area >= .06*width*height]
+        if 5 <= len(chars) <= 8:
+            left = min(x for x, _, _, _ in chars)
+            top = min(y for _, y, _, _ in chars)
+            right = max(x+width for x, _, width, _ in chars)
+            bottom = max(y+height for _, y, _, height in chars)
+            # Use only a dominant, aligned line. Widen condensed fonts for Tesseract.
+            if right-left >= .55*w and min(c[3] for c in chars) >= .7*(bottom-top):
+                scale = 72 / (bottom-top)
+                stretch = 1.6 if (right-left) / (bottom-top) < 3.6 else 1
+                line = cv2.resize(gray[top:bottom, left:right],
+                                  (round((right-left)*scale*stretch), 72),
+                                  interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
+                return cv2.copyMakeBorder(line, 18, 18, 18, 18, cv2.BORDER_CONSTANT, value=255)
         return preprocess_for_ocr(plate_img)
-    
+
+    @staticmethod
+    def _aligned_line(plate_img):
+        """Deskew a six-character row using the glyphs, ignoring the bracket and lamp."""
+        gray = cv2.cvtColor(plate_img, cv2.COLOR_BGR2GRAY)
+        h, w = gray.shape
+        if w < 48 or h < 15:
+            return None
+        light = float(np.percentile(gray, 90))
+        mask = cv2.threshold(gray, .78 * light, 255, cv2.THRESH_BINARY_INV)[1]
+        stats = cv2.connectedComponentsWithStats(mask)[2][1:]
+        chars = sorted((x, y, cw, ch) for x, y, cw, ch, area in stats
+                       if .16*h <= ch < .75*h and .02*w < cw < .23*w
+                       and x > 0 and y > 0 and x+cw < w and y+ch < h and area >= .06*cw*ch)
+        if not 6 <= len(chars) <= 9:
+            return None
+        height = float(np.median([c[3] for c in chars]))
+        # Discard small fasteners. Reject a row with extra character-sized marks.
+        chars = [c for c in chars if .75*height <= c[3] <= 1.25*height]
+        if len(chars) != 6 or height < 9:
+            return None
+        centers = np.float32([(x+cw/2, y+ch/2) for x, y, cw, ch in chars])
+        gaps = np.diff(centers[:, 0])
+        if min(gaps) < .22*height or max(gaps) > 1.8*height or np.ptp(centers[:, 0]) < .42*w:
+            return None
+        slope, offset = np.polyfit(centers[:, 0], centers[:, 1], 1)
+        residual = centers[:, 1] - slope*centers[:, 0] - offset
+        if abs(slope) > .5 or max(abs(residual)) > .2*height:
+            return None
+        center = centers.mean(axis=0)
+        glyph_width = float(np.median([c[2] for c in chars]))
+        span = float(np.ptp(centers[:, 0])) * np.hypot(1, slope) + glyph_width * 1.3
+        stretch = 1.6 if glyph_width < .65 * height else 1.
+        # Normalize character height to 48 px plus a small vertical margin.
+        width = round(span * 48 / height * stretch)
+        angle = np.degrees(np.arctan(slope))
+        transform = cv2.getRotationMatrix2D(tuple(map(float, center)), angle, 48 / height)
+        transform[:, 2] += np.array([width/(2*stretch), 30]) - center
+        transform[0] *= stretch
+        line = cv2.warpAffine(gray, transform, (width, 60), flags=cv2.INTER_CUBIC, borderValue=255)
+        return cv2.copyMakeBorder(line, 16, 16, 16, 16, cv2.BORDER_CONSTANT, value=255)
+
+    def _read_line(self, image, config):
+        data = pytesseract.image_to_data(image, config=config, output_type=pytesseract.Output.DICT,
+                                         lang='eng', timeout=4)
+        words = [(text.strip(), float(conf)) for text, conf in zip(data['text'], data['conf']) if text.strip()]
+        raw = ' '.join(word for word, _ in words)
+        confidence = max(0., min((conf for _, conf in words), default=0)) / 100
+        return dict(text=self.clean_plate_text(raw), confidence=confidence, raw_text=raw)
+
     def recognize_text(self, plate_img):
-        """
-        Extract text from plate image using Tesseract OCR
-        
-        Args:
-            plate_img: numpy array (BGR or grayscale)
-        
-        Returns:
-            dict: {
-                'text': str,
-                'confidence': float,
-                'raw_text': str
-            }
-        """
+        """Try the aligned row, retaining the original path for other layouts."""
+        empty = dict(text='', confidence=0., raw_text='')
+        if not self.ocr_ready:
+            return empty
         try:
-            # Preprocess
-            processed = self.preprocess_plate_image(plate_img)
-            
-            # Get OCR data with confidence
-            ocr_data = pytesseract.image_to_data(
-                processed,
-                config=self.ocr_config,
-                output_type=pytesseract.Output.DICT
-            )
-            
-            # Extract text and confidence
-            texts = []
-            confidences = []
-            
-            for i, text in enumerate(ocr_data['text']):
-                if text.strip():  # Ignore empty strings
-                    texts.append(text)
-                    conf = int(ocr_data['conf'][i])
-                    if conf > 0:
-                        confidences.append(conf)
-            
-            # Combine text
-            raw_text = ' '.join(texts)
-            avg_confidence = sum(confidences) / len(confidences) if confidences else 0.0
-            
-            # Clean and format text
-            cleaned_text = self.clean_plate_text(raw_text)
-            
-            return {
-                'text': cleaned_text,
-                'confidence': avg_confidence / 100.0,  # Normalize to 0-1
-                'raw_text': raw_text
-            }
-        except Exception as e:
-            logger.error(f"OCR error: {e}")
-            return {
-                'text': '',
-                'confidence': 0.0,
-                'raw_text': ''
-            }
-    
+            aligned = self._aligned_line(plate_img)
+            if aligned is not None:
+                # Preserve word breaks to measure both groups independently.
+                # A whitelist can concatenate two good words with zero confidence.
+                reading = self._read_line(aligned, '--psm 7 --oem 3')
+                if (reading['confidence'] >= self.min_confidence and
+                        re.fullmatch(r'[0-9]{3}[ -]?[A-Z]{3}', reading['raw_text'])):
+                    return reading
+            return self._read_line(self.preprocess_plate_image(plate_img), self.ocr_config)
+        except Exception as exc:
+            logger.error('OCR error: %s', exc)
+            return empty
+
     def clean_plate_text(self, text):
         """
         Clean and format OCR text to match Philippine plate format
@@ -289,6 +348,9 @@ class PlateRecognizer:
         Returns:
             str: Web-accessible URL path or None
         """
+        # A rejected attachment may discard only its own freshly generated crop.
+        from uuid import uuid4
+        violation_code = f"{violation_code}_{uuid4().hex}"
         try:
             result = evidence_manager.save_evidence_image(
                 image=plate_img,
@@ -360,147 +422,67 @@ class PlateRecognizer:
                 best_index = index
         return usable[best_index]
     
-    def recognize_plate(self, frame, violation_code=None, save_image_file=True):
-        """
-        Complete plate recognition workflow
-        
-        Args:
-            frame: Input frame (from plate camera)
-            violation_code: Optional violation code for saving
-            save_image_file: Whether to save plate image
-        
-        Returns:
-            dict: {
-                'plate_number': str or None,
-                'confidence': float,
-                'is_valid': bool,
-                'plate_image_path': str or None,
-                'regions_found': int
-            }
-        """
+    def recognize_plate(self, frame, violation_code=None, save_image_file=True, *, candidates=None):
+        """Return a single evidence crop even when the text needs manual review."""
+        empty = dict(plate_number=None, confidence=0.0, is_valid=False,
+                     plate_image_path=None, regions_found=0, plate_detection_confidence=0.0,
+                     detection_source=None)
         try:
-            # Detect plate regions
-            plate_regions = self._detect_plate_candidates(frame)
-            
-            if not plate_regions:
-                logger.warning("No plate regions detected")
-                return {
-                    'plate_number': None,
-                    'confidence': 0.0,
-                    'is_valid': False,
-                    'plate_image_path': None,
-                    'regions_found': 0,
-                    'plate_detection_confidence': 0.0,
-                    'detection_source': None
-                }
-            
-            # Try OCR on each detected region
-            best_result = None
-            best_confidence = 0.0
-            best_plate_img = None
-            best_detection_confidence = 0.0
-            best_detection_source = None
-            best_evidence_img = None
-            best_evidence_score = -1.0
-            best_evidence_detection_confidence = 0.0
-            best_evidence_source = None
-            
-            for x, y, w, h, detection_confidence, detection_source in plate_regions:
-                # Crop plate region
-                plate_img = frame[y:y+h, x:x+w]
-                
-                # Run OCR
-                result = self.recognize_text(plate_img)
-
-                # Plate evidence is useful even when OCR cannot confidently
-                # read the characters. Prefer detector confidence, then image
-                # sharpness, so the violation stores the clearest plate-camera
-                # crop instead of a full frame or an unrelated region.
-                gray_plate = cv2.cvtColor(plate_img, cv2.COLOR_BGR2GRAY)
-                sharpness = cv2.Laplacian(gray_plate, cv2.CV_64F).var()
-                evidence_score = float(detection_confidence) + min(
-                    float(sharpness) / 100000.0, 0.05)
-                if evidence_score > best_evidence_score:
-                    best_evidence_score = evidence_score
-                    best_evidence_img = plate_img.copy()
-                    best_evidence_detection_confidence = detection_confidence
-                    best_evidence_source = detection_source
-                
-                # Check if valid and better than previous
-                is_valid = self.validate_philippine_format(result['text'])
-                
-                if is_valid and result['confidence'] > best_confidence:
-                    best_confidence = result['confidence']
-                    best_result = result
-                    best_plate_img = plate_img
-                    best_detection_confidence = detection_confidence
-                    best_detection_source = detection_source
-            
-            # Always save the best detected plate crop for evidence. OCR
-            # validity controls only plate_number, not whether the plate image
-            # is preserved.
-            plate_image_path = None
-            evidence_img = best_plate_img if best_plate_img is not None else best_evidence_img
-            if evidence_img is not None and save_image_file and violation_code:
-                plate_image_path = self.save_plate_image(evidence_img, violation_code)
-            
-            if best_result:
-                logger.info(f"Plate recognized: {best_result['text']} (conf: {best_result['confidence']:.3f})")
-                return {
-                    'plate_number': best_result['text'],
-                    'confidence': best_result['confidence'],
-                    'is_valid': True,
-                    'plate_image_path': plate_image_path,
-                    'regions_found': len(plate_regions),
-                    'plate_detection_confidence': best_detection_confidence,
-                    'detection_source': best_detection_source,
-                    'plate_crop': evidence_img,
-                }
-            else:
-                logger.warning("No valid plate number recognized")
-                return {
-                    'plate_number': None,
-                    'confidence': 0.0,
-                    'is_valid': False,
-                    'plate_image_path': plate_image_path,
-                    'regions_found': len(plate_regions),
-                    'plate_detection_confidence': best_evidence_detection_confidence,
-                    'detection_source': best_evidence_source,
-                    'plate_crop': best_evidence_img,
-                }
-        except Exception as e:
-            logger.error(f"Plate recognition error: {e}")
-            return {
-                'plate_number': None,
-                'confidence': 0.0,
-                'is_valid': False,
-                'plate_image_path': None,
-                'regions_found': 0,
-                'plate_detection_confidence': 0.0,
-                'detection_source': None
-            }
+            if candidates is None:
+                candidates = self._detect_plate_candidates(frame)
+            if len(candidates) != 1:
+                return dict(empty, regions_found=len(candidates))
+            x, y, w, h, confidence, source = candidates[0]
+            crop = frame[y:y+h, x:x+w].copy()
+            evidence = dict(empty, regions_found=1, plate_crop=crop,
+                            plate_detection_confidence=confidence, detection_source=source)
+            if save_image_file and violation_code:
+                evidence['plate_image_path'] = self.save_plate_image(crop, violation_code)
+        except Exception:
+            logger.exception('Plate detection failed')
+            return empty
+        try:
+            reading = self.recognize_text(crop)
+            # Do not silently turn a different layout into a supported one by
+            # guessing visually similar digits and letters.
+            if (reading['confidence'] >= self.min_confidence and reading['confidence'] > 0
+                    and self.validate_philippine_format(reading.get('raw_text', reading['text']))
+                    and self.validate_philippine_format(reading['text'])):
+                evidence.update(plate_number=reading['text'], confidence=reading['confidence'],
+                                is_valid=True)
+        except Exception:
+            logger.exception('Plate OCR failed, keeping crop for review')
+        return evidence
 
     def recognize_best_frame(self, frames, violation_code=None, save_image_file=True):
-        """OCR only the sharpest recent frames and keep the strongest result."""
+        """Prioritize the actual plate, even if the road behind it is blurry."""
         best = None
         best_score = -1.0
         usable = [frame for frame in frames if frame is not None]
-        if usable:
-            # The history is newest-first. Always include the newest frame,
-            # then add the three sharpest alternatives from the event window.
-            ranked = sorted(
-                usable[1:],
-                key=lambda frame: cv2.Laplacian(
-                    cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), cv2.CV_64F
-                ).var(),
-                reverse=True)
-            candidates = [usable[0]] + ranked[:3]
+        if len(usable) > 4:
+            # Find the plates first, then spend at most four OCR attempts on
+            # the largest confident crops. Reuse each detection for OCR.
+            ranked = []
+            for frame in usable:
+                regions = self._detect_plate_candidates(frame)
+                if len(regions) > 1:
+                    return dict(regions_found=len(regions), is_valid=False,
+                                plate_number=None, confidence=0., plate_image_path=None)
+                if regions:
+                    _, _, w, h, confidence, _ = regions[0]
+                    ranked.append((confidence * (w*h)**.5, frame, regions))
+            ranked.sort(key=lambda entry: entry[0], reverse=True)
+            candidates = [(frame, regions) for _, frame, regions in ranked[:4]]
         else:
-            candidates = []
-        for frame in candidates:
-            result = self.recognize_plate(frame, save_image_file=False)
+            candidates = [(frame, None) for frame in usable]
+        readings = set()
+        for frame, regions in candidates:
+            result = self.recognize_plate(frame, save_image_file=False, candidates=regions)
+            if result.get('regions_found', 0) > 1:
+                return result
             score = result.get('confidence', 0.0)
             if result.get('is_valid'):
+                readings.add(result['plate_number'])
                 score += 1.0
             elif result.get('regions_found', 0):
                 # If OCR fails, still select the frame whose plate detector is
@@ -509,8 +491,8 @@ class PlateRecognizer:
             if score > best_score:
                 best, best_score = result, score
                 best['source_frame'] = frame
-            if result.get('is_valid') and result.get('confidence', 0) >= self.min_confidence:
-                break
+        if len(readings) > 1:
+            best.update(is_valid=False, plate_number=None, confidence=0.0)
         if best is None:
             return {'plate_number': None, 'confidence': 0.0, 'is_valid': False,
                     'plate_image_path': None, 'regions_found': 0,
@@ -536,12 +518,14 @@ class PlateRecognizer:
 
 # Singleton instance
 _recognizer = None
+_init_lock = threading.Lock()
 
 def get_recognizer():
     """Get or create plate recognizer singleton"""
     global _recognizer
-    if _recognizer is None:
-        _recognizer = PlateRecognizer()
+    with _init_lock:
+        if _recognizer is None:
+            _recognizer = PlateRecognizer()
     return _recognizer
 
 if __name__ == '__main__':

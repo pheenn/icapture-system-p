@@ -11,7 +11,10 @@ USE icapture_db;
 CREATE TABLE violations (
     id INT AUTO_INCREMENT PRIMARY KEY,
     violation_code VARCHAR(20) UNIQUE NOT NULL COMMENT 'Format: VL-YYYYMMDD-XXXXXXXX',
-    plate_number VARCHAR(20) DEFAULT NULL COMMENT 'License plate (null if not detected)',
+    plate_number VARCHAR(20) DEFAULT NULL COMMENT 'Officer-confirmed plate',
+    plate_suggestion VARCHAR(20) DEFAULT NULL,
+    plate_confirmed_at DATETIME DEFAULT NULL,
+    plate_confirmed_by VARCHAR(100) DEFAULT NULL,
     violation_type ENUM('no_helmet', 'improper_helmet', 'nutshell_helmet') NOT NULL,
     
     -- The LTO simulation is optional. Detection can save a row without a plate.
@@ -21,6 +24,8 @@ CREATE TABLE violations (
     lto_has_unpaid_fines BOOLEAN DEFAULT FALSE,
 
     tracking_id VARCHAR(100) DEFAULT NULL,
+    review_reason VARCHAR(32) DEFAULT NULL,
+    head_blur_warning BOOLEAN DEFAULT FALSE,
     evidence_size INT DEFAULT NULL,
     evidence_status ENUM('active','archived','expired') DEFAULT 'active',
     retention_until DATETIME DEFAULT NULL,
@@ -208,3 +213,55 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 -- SELECT camera_id, location, total_violations, last_frame_time, status
 -- FROM cameras
 -- ORDER BY total_violations DESC;
+
+-- Approved citation photos
+CREATE TABLE IF NOT EXISTS citation_photos (
+    violation_id INT PRIMARY KEY,
+    photo LONGBLOB NOT NULL,
+    sha256 CHAR(64) NOT NULL,
+    approved_by VARCHAR(100),
+    saved_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (violation_id) REFERENCES violations(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS rider_review_photos (
+    violation_id INT NOT NULL,
+    slot SMALLINT NOT NULL,
+    captured_at DOUBLE PRECISION NOT NULL,
+    blur_warning BOOLEAN NOT NULL,
+    sha256 CHAR(64) NOT NULL,
+    photo LONGBLOB,
+    context_only BOOLEAN NOT NULL DEFAULT FALSE,
+    PRIMARY KEY (violation_id, slot),
+    FOREIGN KEY (violation_id) REFERENCES violations(id) ON DELETE CASCADE
+);
+
+-- Footage tests
+CREATE TABLE IF NOT EXISTS footage_tests (
+    id VARCHAR(32) PRIMARY KEY,
+    filename VARCHAR(255) NOT NULL,
+    status VARCHAR(20) NOT NULL,
+    active_slot SMALLINT UNIQUE,
+    created_at DOUBLE PRECISION NOT NULL,
+    finished_at DOUBLE PRECISION,
+    progress TEXT NOT NULL,
+    message VARCHAR(500) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS footage_test_alerts (
+    run_id VARCHAR(32) NOT NULL,
+    image VARCHAR(48) NOT NULL,
+    plate_image VARCHAR(48),
+    plate_suggestion VARCHAR(20),
+    ocr_confidence DOUBLE PRECISION,
+    violation_type VARCHAR(32) NOT NULL,
+    tracking_id VARCHAR(128) NOT NULL,
+    confidence DOUBLE PRECISION NOT NULL,
+    review_reason VARCHAR(32),
+    photos TEXT,
+    blur_warning BOOLEAN DEFAULT FALSE,
+    evidence_seconds DOUBLE PRECISION NOT NULL,
+    confirmed_seconds DOUBLE PRECISION NOT NULL,
+    PRIMARY KEY (run_id, image),
+    FOREIGN KEY (run_id) REFERENCES footage_tests(id) ON DELETE CASCADE
+);

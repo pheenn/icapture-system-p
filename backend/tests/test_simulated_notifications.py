@@ -43,6 +43,27 @@ class SimulatedNotificationTests(TestCase):
             'contact_verified': True,
         }
 
+    def test_lookup_requires_the_current_confirmed_plate_and_csrf(self):
+        db = Mock()
+        row = dict(self._violation('pending'), plate_number=None, plate_suggestion='529VXL')
+        db.get_violation_by_id.return_value = row
+        url = '/api/lto/violations/7/lookup'
+        def lookup(number):
+            return self.client.post(url, json=dict(confirmed_plate=number),
+                                    headers={'X-CSRF-Token': 'csrf-test'})
+        with patch('routes.lto.get_database', return_value=db):
+            assert self.client.get('/api/lto/lookup/529VXL').status_code == 404
+            assert self.client.post(url, json={}).status_code == 403
+            assert lookup('529VXL').status_code == 409
+            row.update(plate_number='529VXI')
+            assert lookup('529VXI').status_code == 409
+            row.update(plate_confirmed_at='2026-12-16 16:00:00')
+            assert lookup('529VXL').status_code == 409
+            db.execute_query.assert_not_called()
+            db.execute_query.side_effect = [True, dict(self._owner(), plate_number='529VXI'), 1]
+            assert lookup('529VXI').get_json()['found']
+            assert db.execute_query.call_args_list[1].args[1] == dict(plate='529VXI')
+
     def test_verified_citation_records_simulated_sms(self):
         database = Mock()
         database.get_violation_by_id.return_value = self._violation()

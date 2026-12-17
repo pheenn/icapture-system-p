@@ -83,6 +83,7 @@ def run_maintenance_with_lock(scheduled: bool = True, mode: str = 'all') -> Dict
             return result
         finally:
             try:
+                raw_conn.rollback()  # Never commit unfinished work while releasing the lock.
                 cursor.execute("SELECT RELEASE_LOCK(%s)", ('icapture_maintenance',))
                 raw_conn.commit()
             except Exception as e:
@@ -117,6 +118,11 @@ def _execute_maintenance_pipeline(conn, mode: str = 'all', scheduled: bool = Tru
         'timestamp': datetime.now().isoformat()
     }
 
+    if mode == 'reconcile_only':
+        summary['reconciled_issues'] = evidence_manager.reconcile_storage()
+        return summary
+    from modules.installation import verify_storage
+    verify_storage()
     auto_archive = storage_settings.get_setting('auto_archive_enabled', True)
     auto_cleanup = storage_settings.get_setting('auto_cleanup_enabled', True)
 
@@ -129,41 +135,18 @@ def _execute_maintenance_pipeline(conn, mode: str = 'all', scheduled: bool = Tru
 
     if disk_usage >= emergency_th:
         summary['emergency_triggered'] = True
-        logger.warning(f"EMERGENCY: Disk usage is {disk_usage}%, exceeding {emergency_th}%. Running emergency cleanup.")
-        # Step 1 of emergency: purge eligible expired evidence
-        del_count, del_bytes = _run_cleanup_cycle(conn, limit=100)
-        summary['deleted_count'] += del_count
-        summary['deleted_bytes'] += del_bytes
-
-        # Re-check
-        storage_stat_after = evidence_manager.get_physical_storage_status()
-        if storage_stat_after['disk']['usage_percent'] >= emergency_th and is_archive_on_different_volume():
-            # Step 2: Archive eligible active records to offload to external volume
-            arch_count, arch_bytes = _run_archive_cycle(conn, limit=100)
-            summary['archived_count'] += arch_count
-            summary['archived_bytes'] += arch_bytes
-
-        storage_stat_final = evidence_manager.get_physical_storage_status()
-        if storage_stat_final['disk']['usage_percent'] >= emergency_th:
-            cursor.execute("""
-                INSERT INTO audit_logs (admin_user, action, target_type, details, created_at)
-                VALUES (NULL, 'emergency_alert', 'storage', %s, NOW())
-            """, (json.dumps({
-                'disk_usage_pct': storage_stat_final['disk']['usage_percent'],
-                'message': 'No eligible evidence for automatic cleanup. Administrator intervention or storage expansion required.'
-            }),))
-            conn.commit()
-
+        logger.warning("Disk usage %.1f%% reached the emergency threshold", disk_usage)
+        # Only increase batch size for operations already authorized by this mode.
     # 2. Regular cycles
     if mode in ('all', 'archive_only'):
         if not scheduled or auto_archive:
-            arch_count, arch_bytes = _run_archive_cycle(conn)
+            arch_count, arch_bytes = _run_archive_cycle(conn, limit=100 if summary['emergency_triggered'] else 50)
             summary['archived_count'] += arch_count
             summary['archived_bytes'] += arch_bytes
 
     if mode in ('all', 'cleanup_only'):
         if not scheduled or auto_cleanup:
-            del_count, del_bytes = _run_cleanup_cycle(conn)
+            del_count, del_bytes = _run_cleanup_cycle(conn, limit=100 if summary['emergency_triggered'] else 50)
             summary['deleted_count'] += del_count
             summary['deleted_bytes'] += del_bytes
 
@@ -212,12 +195,16 @@ def _run_archive_cycle(conn, limit: int = 50) -> Tuple[int, int]:
     for vid in candidate_ids:
         try:
             ok, msg, freed = evidence_manager.archive_violation_evidence(vid, conn)
+            if not ok:
+                conn.rollback()
+                logger.warning("Maintenance skipped record %s: %s", vid, msg)
             if ok:
                 total_archived += 1
                 total_bytes += freed
         except Exception as e:
             logger.error(f"Error archiving violation {vid}: {e}")
             try:
+                conn.rollback()
                 cur = conn.cursor()
                 cur.execute("""
                     INSERT INTO audit_logs (admin_user, action, target_type, target_id, details, created_at)
@@ -254,12 +241,16 @@ def _run_cleanup_cycle(conn, limit: int = 50) -> Tuple[int, int]:
     for vid in candidate_ids:
         try:
             ok, msg, freed = evidence_manager.expire_violation_evidence(vid, conn)
+            if not ok:
+                conn.rollback()
+                logger.warning("Maintenance skipped record %s: %s", vid, msg)
             if ok:
                 total_deleted += 1
                 total_bytes += freed
         except Exception as e:
             logger.error(f"Error expiring evidence for violation {vid}: {e}")
             try:
+                conn.rollback()
                 cur = conn.cursor()
                 cur.execute("""
                     INSERT INTO audit_logs (admin_user, action, target_type, target_id, details, created_at)

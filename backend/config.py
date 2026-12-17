@@ -5,6 +5,7 @@ Centralizes all system settings and environment variables
 DEFENSE READY: All paths use dynamic resolution for cross-platform compatibility
 """
 
+import math
 import os
 import platform
 import secrets
@@ -15,6 +16,27 @@ from dotenv import load_dotenv
 # Local secrets belong in the ignored project-root .env file. Deployment
 # environment variables override it, keeping camera credentials out of code.
 load_dotenv(Path(__file__).resolve().parent.parent / '.env')
+os.environ.setdefault('YOLO_OFFLINE', 'true')
+os.environ.setdefault('YOLO_AUTOINSTALL', 'false')
+
+
+def _bounded_env_number(name, default, low, high, cast=float):
+    """A bad tuning override must not prevent camera monitoring."""
+    try:
+        value = cast(os.getenv(name, str(default)))
+        return max(low, min(high, value)) if math.isfinite(value) else default
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _choice(name, default, values):
+    value = os.getenv(name, default).strip().lower()
+    return value if value in values else default
+
+
+def _image_size(name):
+    size = _bounded_env_number(name, 640, 0, 1921, int)
+    return size if size % 32 == 0 and 32 <= size <= 1920 else 640
 
 # ============================================
 # Base Directories
@@ -25,13 +47,7 @@ BACKEND_DIR = BASE_DIR / 'backend'
 DATA_DIR = BASE_DIR / 'data'
 FRONTEND_DIR = BASE_DIR / 'frontend'
 
-# Create data directories if they don't exist
-(DATA_DIR / 'violations' / 'faces').mkdir(parents=True, exist_ok=True)
-(DATA_DIR / 'violations' / 'plates').mkdir(parents=True, exist_ok=True)
-(DATA_DIR / 'evidence').mkdir(parents=True, exist_ok=True)
-(DATA_DIR / 'archive').mkdir(parents=True, exist_ok=True)
-(DATA_DIR / 'archive' / '.quarantine').mkdir(parents=True, exist_ok=True)
-(DATA_DIR / 'logs').mkdir(parents=True, exist_ok=True)
+# Create managed storage only after the serving process has validated ownership.
 
 # ============================================
 # Database Configuration
@@ -135,7 +151,7 @@ MOTORCYCLE_GATE_CONFIG = {
     'model': str(BACKEND_DIR / 'yolov5su.pt'),
     # Small motorcycles were missed in the main camera until they were already
     # leaving the scene. 640 retains enough road detail to build motion history.
-    'image_size': int(os.getenv('MOTORCYCLE_DETECTION_IMAGE_SIZE', '640')),
+    'image_size': _image_size('MOTORCYCLE_DETECTION_IMAGE_SIZE'),
 }
 
 # ============================================
@@ -180,7 +196,7 @@ HELMET_DETECTION_CONFIG = {
     'local': {
         'model_path': os.getenv('HELMET_MODEL_PATH') or str(DEFAULT_HELMET_MODEL),
         'device': 'cpu',  # Will auto-detect GPU in detector module
-        'img_size': int(os.getenv('HELMET_DETECTION_IMAGE_SIZE', '640')),
+        'img_size': _image_size('HELMET_DETECTION_IMAGE_SIZE'),
         'confidence_threshold': 0.5,
         'iou_threshold': 0.45,
         'classes': {
@@ -242,7 +258,11 @@ def _find_tesseract_path():
     Returns:
         str: Path to tesseract executable or 'tesseract' for system PATH
     """
-    # First, check if tesseract is in system PATH
+    if os.getenv('TESSERACT_CMD'):
+        return os.environ['TESSERACT_CMD']
+    local = BASE_DIR / 'local/ocr/Library/bin/tesseract.exe'
+    if local.is_file():
+        return str(local)
     tesseract_cmd = shutil.which('tesseract')
     if tesseract_cmd:
         return tesseract_cmd
@@ -284,23 +304,23 @@ OCR_CONFIG = {
     # Defense Safe: Auto-detected path works on Windows/Linux/Mac
     'tesseract_cmd': _find_tesseract_path(),
     'config': '--psm 7 --oem 3 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-',
-    'min_confidence': 0.5,  # Minimum OCR confidence
+    'min_confidence': _bounded_env_number('PLATE_OCR_CONFIDENCE', .50, 0, 1),
     # Target motorcycle format: exactly three digits followed by three
     # letters. Separators are removed before validation (529-VXI -> 529VXI).
     'philippine_plate_pattern': r'^\d{3}[A-Z]{3}$'
 }
 
 # ============================================
-# License Plate Detection Configuration (YOLO11)
+# License Plate Detection Configuration
 # ============================================
-PLATE_MODEL = BACKEND_DIR / 'models' / 'plate' / 'best.pt'
+PLATE_MODEL = Path(os.getenv('PLATE_MODEL_PATH') or BACKEND_DIR / 'models/plate/best.pt')
 PLATE_DETECTION_CONFIG = {
     'enabled': os.getenv('PLATE_DETECTION_ENABLED', str(PLATE_MODEL.is_file())).lower() == 'true',
     'model_path': str(PLATE_MODEL),
-    'confidence_threshold': float(os.getenv('PLATE_DETECTION_CONFIDENCE', '0.50')),
-    'image_size': int(os.getenv('PLATE_DETECTION_IMAGE_SIZE', '640')),
+    'confidence_threshold': _bounded_env_number('PLATE_DETECTION_CONFIDENCE', .50, 0, 1),
+    'image_size': _image_size('PLATE_DETECTION_IMAGE_SIZE'),
     # Extra pixels around the YOLO box prevent edge characters being clipped.
-    'crop_padding_ratio': float(os.getenv('PLATE_CROP_PADDING_RATIO', '0.05')),
+    'crop_padding_ratio': _bounded_env_number('PLATE_CROP_PADDING_RATIO', .05, 0, .5),
     # Keep the contour detector available if the model cannot load or finds no plate.
     # Contour fallback mistook grass/road texture for a plate. In production,
     # only the trained plate model may create plate evidence.
@@ -406,24 +426,76 @@ LOGGING_CONFIG = {
 # Performance Configuration
 # ============================================
 PERFORMANCE_CONFIG = {
-    'processing_fps': max(1, min(15, float(os.getenv('CAMERA_AI_FPS', '4')))),
-    'preview_fps': 12,  # Smooth preview without wasting CPU on duplicate encodes
+    'processing_fps': _bounded_env_number('CAMERA_AI_FPS', 4, 1, 15),
+    # The dashboard preview is independent of inference. 25 FPS is smooth on a
+    # LAN and still leaves CPU for decoding; lower it on very small hosts.
+    'preview_fps': _bounded_env_number('PREVIEW_FPS', 25, 1, 30, int),
+    'preview_jpeg_quality': _bounded_env_number(
+        'PREVIEW_JPEG_QUALITY', 85, 30, 95, int),
+    # 640 wide keeps MJPEG bandwidth modest. Raise for a larger, clearer
+    # preview; evidence images always keep their original resolution.
+    'preview_max_width': _bounded_env_number(
+        'PREVIEW_MAX_WIDTH', 640, 320, 1920, int),
     'show_detection_overlay': os.getenv('DETECTION_OVERLAY', 'true').lower() == 'true',
-    'max_frame_age_seconds': 1.0,
+    'max_frame_age_seconds': _bounded_env_number(
+        'AI_MAX_FRAME_AGE_SECONDS', 1.0, 0.2, 10.0),
     # CPU inference must leave time for OpenCV/FFmpeg to drain RTSP streams.
-    # A violation runs both the helmet and motorcycle models, so continuously
-    # consuming the AI queue can otherwise make an otherwise healthy preview
-    # appear frozen. This does not limit camera capture or dashboard FPS.
-    'cpu_processing_fps': max(1, float(os.getenv('CPU_AI_FPS', '4'))),
+    # This caps how often the analysis worker starts a new sample; a slow
+    # sample simply runs without an added wait. It never limits capture or
+    # dashboard preview FPS.
+    'cpu_processing_fps': _bounded_env_number('CPU_AI_FPS', 4, 1, 30),
+    # Keep one or two recent samples per camera. A deeper queue only builds
+    # latency: the AI worker then analyzes frames seconds behind the preview.
+    'ai_queue_depth': _bounded_env_number('AI_QUEUE_DEPTH', 1, 1, 12, int),
     # Two inference threads materially reduce occasional multi-second CPU
     # latency while leaving capacity on a multi-core host for RTSP decoding
     # and MJPEG responses.
-    'cpu_torch_threads': 2,
+    'cpu_torch_threads': _bounded_env_number('TORCH_THREADS', 2, 1, 16, int),
+    # ONNX Runtime defaults to one worker per physical core. On a small laptop
+    # that starves FFmpeg and the preview renderer while a model is running.
+    'onnx_threads': _bounded_env_number('ONNX_THREADS', 2, 1, 16, int),
+    'onnx_inter_threads': _bounded_env_number('ONNX_INTER_THREADS', 1, 1, 8, int),
+    'opencv_threads': _bounded_env_number('OPENCV_THREADS', 1, 1, 16, int),
+    'ffmpeg_threads': _bounded_env_number('FFMPEG_THREADS', 2, 0, 16, int),
+    'motorcycle_backend': _choice('MOTORCYCLE_BACKEND', 'auto',
+                                  {'auto', 'torch', 'onnx', 'openvino'}),
+    'rtsp_transport': _choice('RTSP_TRANSPORT', 'tcp', {'tcp', 'udp'}),
+    'camera_open_timeout_ms': _bounded_env_number('CAMERA_OPEN_TIMEOUT_MS', 5000, 500, 30000, int),
+    'camera_read_timeout_ms': _bounded_env_number('CAMERA_READ_TIMEOUT_MS', 5000, 500, 30000, int),
+    # A camera is online based on decoded frames, never on inference speed.
+    'camera_stale_seconds': _bounded_env_number(
+        'CAMERA_STALE_SECONDS', 10.0, 2.0, 120.0),
     'frame_skip': 2,  # Process every Nth frame when under load
     'gpu_batch_size': 4,  # Batch size for GPU processing
     'enable_gpu': True,  # Use GPU acceleration if available
     'max_cpu_percent': 80,  # Reduce processing if CPU exceeds this
     'max_memory_percent': 80  # Reduce processing if memory exceeds this
+}
+
+# ============================================
+# Inference Backend Configuration
+# ============================================
+# Generated models are opt-in until reviewed against labeled local footage.
+# They never replace the selected source checkpoints.
+OPENVINO_CONFIG = {
+    'enabled': _choice('OPENVINO_ENABLED', 'false', {'true', '1', 'yes', 'on', 'auto', 'false'}),
+    'device': os.getenv('OPENVINO_DEVICE', 'GPU').strip(),
+    'precision': _choice('OPENVINO_PRECISION', 'fp16', {'fp16', 'fp32'}),
+    'auto_convert': os.getenv(
+        'OPENVINO_AUTO_CONVERT', 'true').strip().lower() in (
+            'true', '1', 'yes', 'on'),
+    'compile_cache': os.getenv(
+        'OPENVINO_COMPILE_CACHE', 'true').strip().lower() in (
+            'true', '1', 'yes', 'on'),
+    'allow_cpu': os.getenv(
+        'OPENVINO_ALLOW_CPU', 'false').strip().lower() in (
+            'true', '1', 'yes', 'on'),
+    'model_dir': Path(os.getenv(
+        'OPENVINO_MODEL_DIR',
+        str(BACKEND_DIR / 'models' / 'generated' / 'openvino'))),
+    'cache_dir': Path(os.getenv(
+        'OPENVINO_CACHE_DIR',
+        str(BACKEND_DIR / 'models' / 'generated' / 'cache'))),
 }
 
 # ============================================

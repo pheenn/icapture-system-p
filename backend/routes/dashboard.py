@@ -40,9 +40,6 @@ def get_dashboard_stats():
         cameras = db.get_camera_status()
         active_cameras = sum(1 for cam in cameras if cam['status'] == 'active')
         
-        # Get pending violations count
-        pending_violations = db.get_violations({'status': 'pending'}, limit=1000)
-        
         return jsonify({
             'success': True,
             'data': {
@@ -64,7 +61,7 @@ def get_dashboard_stats():
                     'active': active_cameras,
                     'inactive': len(cameras) - active_cameras
                 },
-                'pending_count': len(pending_violations)
+                'pending_count': all_stats.get('by_status', {}).get('pending', 0)
             }
         }), 200
     except Exception as e:

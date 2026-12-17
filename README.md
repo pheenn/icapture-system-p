@@ -4,6 +4,8 @@ A BSIT capstone for the Municipality of Odiongan Traffic Management System. iCap
 
 [Start here for the engineering handoff](HANDOFF.md) · [Install and run iCapture](HOW_TO_RUN.md) · [Models, calibration and field testing](docs/HELMET_SETUP.md)
 
+See the [performance handoff and measured results](docs/PERFORMANCE_OPTIMIZATION_HANDOFF.md) for the current camera pipeline, backend comparisons, replay commands and limits. The live dashboard accepts private RTSP and multipart HTTP MJPEG sources. Logged review candidates still require human verification.
+
 ## Try a video on your laptop
 
 1. Install 64-bit Python 3.11. [Download the project](https://github.com/pheenn/icapture-system-p/archive/refs/heads/main.zip) and extract it to a writable folder.
@@ -15,10 +17,11 @@ This test uses your computer's CPU and needs no camera, database, IoT board or C
 
 ## Detection workflow
 
-1. Each main camera submits new frames with a capture time and sequence number. The worker processes the latest available frame per camera.
+1. Each main camera submits timestamped frames to a short buffer. The worker processes retained frames in capture order for each camera. Uploaded footage keeps every scheduled sample until analysis finishes.
 2. A helmet detector looks for explicit helmet and bare-head classes. A separate detector finds and tracks motorcycles.
-3. The application checks whether the head is plausibly above the same moving motorcycle across multiple frames. It tracks riders and passengers separately. A missing helmet prediction alone cannot start an alert.
-4. A confirmed candidate produces a pending record and an image showing the selected rider and motorcycle. The optional plate worker operates after that save. The operator must review the record and verify any plate before issuing a citation.
+3. The application tracks riders and passengers separately and keeps the best available measured view of each possible violation. A single clear positive head detection associated with a passing motorcycle can go to manual review after the rider leaves.
+4. [Plate recognition](docs/PLATE_DEPLOYMENT_DEBUG.md) runs only for possible violations. It uses the paired plate camera when available, or the original motorcycle view for a single camera or an outage. [Dual Camera replay](HOW_TO_RUN.md#replay-test-on-the-dashboard) uses a separate synchronized plate recording and keeps results in test history.
+5. A live candidate appears in **Pending review**. The officer checks the crop and confirms or corrects the suggested plate before a simulated owner lookup. Issuance also requires separate approval of the rider photo. The approved JPEG stays with the citation. Dashboard footage and replay results appear only in **Test alerts**.
 
 ## What has been checked
 

@@ -4,17 +4,52 @@ Supports both Roboflow Cloud API and Local YOLOv5
 """
 
 import cv2
-import numpy as np
 import sys
 import torch
 from pathlib import Path
+from threading import Lock
 
 sys.path.append(str(Path(__file__).parent.parent))
 
-from config import HELMET_DETECTION_CONFIG
+from config import HELMET_DETECTION_CONFIG, PERFORMANCE_CONFIG
+from utils import openvino_backend
+from utils.inference_runtime import InferenceRuntime
 from utils.logger import get_logger
 
 logger = get_logger('helmet_detector')
+
+# ONNX Runtime otherwise starts one worker per physical core. While a model is
+# running that competes with FFmpeg decoding, the preview renderer and Flask.
+# Ultralytics does not expose session options, so wrap the session factory.
+_onnx_thread_limit = None
+_onnx_init_lock = Lock()
+
+
+def limit_onnx_threads(threads):
+    """Apply one process-wide ONNX Runtime thread limit before a model loads."""
+    global _onnx_thread_limit
+    try:
+        threads = max(1, int(threads))
+        import onnxruntime
+    except (ImportError, TypeError, ValueError):
+        return
+    with _onnx_init_lock:
+        _onnx_thread_limit = threads
+        if getattr(onnxruntime, '_icapture_limited', False):
+            return
+        original = onnxruntime.InferenceSession
+
+        def limited(path_or_bytes, sess_options=None, providers=None,
+                    provider_options=None, **kwargs):
+            options = sess_options or onnxruntime.SessionOptions()
+            options.intra_op_num_threads = _onnx_thread_limit
+            options.inter_op_num_threads = PERFORMANCE_CONFIG.get('onnx_inter_threads', 1)
+            return original(path_or_bytes, options, providers, provider_options,
+                            **kwargs)
+
+        onnxruntime.InferenceSession = limited
+        onnxruntime._icapture_limited = True
+        logger.info('ONNX Runtime limited to %s inference thread(s)', threads)
 
 # Get local YOLOv5 config
 YOLO_CONFIG = HELMET_DETECTION_CONFIG.get('local', {})
@@ -66,7 +101,7 @@ def is_confirmed_violation(class_name, confidence, violation_classes,
     threshold = (class_thresholds or {}).get(canonical, 0.0)
     return float(confidence) >= float(threshold)
 
-class HelmetDetector:
+class HelmetDetector(InferenceRuntime):
     """YOLOv5 helmet detection and classification"""
     
     def __init__(self, model_path=None, confidence=None, device='cuda'):
@@ -83,9 +118,10 @@ class HelmetDetector:
             YOLO_CONFIG.get('confidence_threshold', 0.6)
             if confidence is None else confidence
         )
-        self.device = device if torch.cuda.is_available() else 'cpu'
-        
-        self.model = None
+        self._torch_device = device if torch.cuda.is_available() else 'cpu'
+        size = (640 if Path(self.model_path).suffix.lower() == '.onnx'
+                else YOLO_CONFIG.get('img_size', 640))
+        self._init_runtime('helmet', size)
         self.classes = YOLO_CONFIG.get('classes', {0: 'helmet', 1: 'no-helmet'})
         self.violation_classes = YOLO_CONFIG.get('violation_classes', ['no-helmet', 'no_helmet'])
         self.class_confidence_thresholds = YOLO_CONFIG.get(
@@ -98,39 +134,44 @@ class HelmetDetector:
                 'will be evaluated as improper_helmet')
         
         self.error = None
-        self.image_size = YOLO_CONFIG.get('img_size', 640)
         self.load_model()
-        logger.info(f"HelmetDetector initialized (device: {self.device})")
-    
+
     def load_model(self):
-        """Load YOLOv5 model using ultralytics package"""
-        try:
-            from ultralytics import YOLO
-            from pathlib import Path
-            
-            # Load custom trained helmet detection model
-            model_path = Path(self.model_path)
-            
-            if not model_path.is_file():
-                raise FileNotFoundError(f"Missing helmet weights at {model_path}")
-            model = YOLO(str(model_path), task='detect')
-            if model_path.suffix == '.onnx':
-                # The optional public export has fixed spatial dimensions.
-                self.image_size = 640
-                self.device = 'cpu'
-                model(np.zeros((640, 640, 3), dtype=np.uint8), imgsz=640,
-                      device='cpu', verbose=False)
-            labels = {normalize_model_class(v) for v in model.names.values()}
-            if model.task != 'detect' or not {'with_helmet', 'no_helmet'} <= labels:
-                raise ValueError('Expected helmet and no_helmet object detection labels')
-            self.model = model
-            self.error = None
-            logger.info("Helmet model ready: %s, classes=%s", model_path.name, model.names)
-            
-        except Exception as e:
-            self.error = 'Helmet model missing or incompatible'
-            logger.error(f"Failed to load model: {e}")
-            self.model = None
+        self._start_runtime()
+
+    @staticmethod
+    def _validate_model(model):
+        labels = {normalize_model_class(v) for v in model.names.values()}
+        if model.task != 'detect' or not {'with_helmet', 'no_helmet'} <= labels:
+            raise ValueError('Expected helmet and no_helmet object detection labels')
+
+    def _load_accelerated(self):
+        path = Path(self.model_path)
+        if not path.is_file() or path.suffix.lower() != '.onnx':
+            return False
+        target = openvino_backend.prepare_model(
+            path, 'helmet', self.image_size, names=self.classes)
+        device = openvino_backend.active_device() if target else None
+        if not device:
+            return False
+        from ultralytics import YOLO
+        self._activate(YOLO(str(target), task='detect'),
+                       'openvino-' + openvino_backend.model_device_suffix(device),
+                       device, accelerated=True, artifact=target,
+                       weights_precision=openvino_backend.OPENVINO_CONFIG['precision'])
+        return True
+
+    def _load_reference(self):
+        from ultralytics import YOLO
+        path = Path(self.model_path)
+        if not path.is_file():
+            raise FileNotFoundError(f'Missing helmet weights at {path}')
+        if path.suffix.lower() == '.onnx':
+            limit_onnx_threads(PERFORMANCE_CONFIG.get('onnx_threads', 2))
+            self._activate(YOLO(str(path), task='detect'), 'onnxruntime-cpu', 'cpu')
+        else:
+            self._activate(YOLO(str(path), task='detect'),
+                           'torch-' + self._torch_device, self._torch_device)
     
     def detect_helmets(self, frame):
         """
@@ -152,9 +193,8 @@ class HelmetDetector:
         
         try:
             # Run inference with ultralytics YOLO
-            results = self.model(frame, imgsz=self.image_size, device=self.device,
-                                 iou=YOLO_CONFIG['iou_threshold'],
-                                 conf=self.confidence_threshold, verbose=False)
+            results = self._predict(frame, iou=YOLO_CONFIG['iou_threshold'],
+                                    conf=self.confidence_threshold)
             self.error = None
             
             # Parse results (ultralytics format)
@@ -294,10 +334,7 @@ class HelmetDetector:
         """
         logger.debug(f"process_frame called with frame shape: {frame.shape if frame is not None else 'None'}")
         detections = self.detect_helmets(frame)
-        if detections:
-            logger.info(f"process_frame: got {len(detections)} detections")
-        else:
-            logger.debug("process_frame: got 0 detections")
+        logger.debug("process_frame: got %d detections", len(detections))
         best_violation = self.extract_rider_bbox(detections)
         
         result = {

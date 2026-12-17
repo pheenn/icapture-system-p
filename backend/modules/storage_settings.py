@@ -186,9 +186,20 @@ def update_settings(new_settings: Dict[str, Any], updated_by: Optional[str] = No
 
     global _cache, _cache_time
     conn = None
+    archive_locked = False
+    activate = None
     try:
         conn = engine.raw_connection()
         cursor = conn.cursor()
+
+        if ('archive_storage_path' in new_settings
+                and new_settings['archive_storage_path'] != current['archive_storage_path']):
+            from modules.installation import prepare_archive_change
+            cursor.execute("SELECT GET_LOCK('icapture_maintenance', 0)")
+            archive_locked = cursor.fetchone()[0] == 1
+            if not archive_locked:
+                raise ValueError('Wait for maintenance to finish before changing archive storage.')
+            activate = prepare_archive_change(cursor, new_settings['archive_storage_path'])
 
         changes = []
         for k, v in new_settings.items():
@@ -227,8 +238,9 @@ def update_settings(new_settings: Dict[str, Any], updated_by: Optional[str] = No
             ))
 
         conn.commit()
+        if activate:
+            activate()
         cursor.close()
-        conn.close()
 
         # Invalidate cache
         _cache.update({k: _cast_value(v, DEFAULT_SETTINGS[k][1]) for k, v in new_settings.items() if k in DEFAULT_SETTINGS})
@@ -239,8 +251,13 @@ def update_settings(new_settings: Dict[str, Any], updated_by: Optional[str] = No
         if conn:
             try:
                 conn.rollback()
-                conn.close()
             except:
                 pass
         logger.error(f"Failed to update storage settings: {e}")
         return False, str(e)
+    finally:
+        if conn is not None:
+            # A named MySQL lock survives rollback and pool return. Discard its session.
+            if archive_locked:
+                conn.invalidate()
+            conn.close()

@@ -3,9 +3,8 @@ Admin Authentication Routes
 Handles admin login, logout, session check, and password change for the main dashboard.
 """
 
-from flask import Blueprint, jsonify, request, session
+from flask import Blueprint, current_app, jsonify, request, session
 from utils.logger import get_logger
-from config import ADMIN_CREDENTIALS
 from utils.auth import admin_required, csrf_protect, get_csrf_token
 
 logger = get_logger('admin_auth')
@@ -22,11 +21,7 @@ def admin_login():
         if not username or not password:
             return jsonify({'success': False, 'error': 'Username and password required'}), 400
 
-        if username == ADMIN_CREDENTIALS['username'] and password == ADMIN_CREDENTIALS['password']:
-            session.clear()
-            session['admin_logged_in'] = True
-            session['admin_username'] = username
-            session['admin_role'] = 'admin'
+        if current_app.extensions['admin_account'].login(username, password):
             logger.info(f"Admin logged in: {username}")
             return jsonify({
                 'success': True,
@@ -56,8 +51,10 @@ def admin_logout():
 def check_admin_session():
     """Verify if admin is logged in"""
     if session.get('admin_logged_in'):
+        account = current_app.extensions.get('admin_account')
         return jsonify({
             'authenticated': True,
+            'reader_scope': account.reader_scope if account else None,
             'username': session.get('admin_username', 'admin'),
             'role': session.get('admin_role', 'admin'),
             'csrf_token': get_csrf_token()
@@ -68,7 +65,7 @@ def check_admin_session():
 @admin_required
 @csrf_protect
 def change_password():
-    """Change admin password (runtime only - resets on restart)"""
+    """Persist an intentional credential change and retire previous sessions."""
     try:
         data = request.get_json()
         current_password = data.get('current_password', '')
@@ -81,18 +78,12 @@ def change_password():
         if len(new_password) < 6:
             return jsonify({'success': False, 'error': 'New password must be at least 6 characters'}), 400
 
-        if current_password != ADMIN_CREDENTIALS['password']:
+        account = current_app.extensions['admin_account']
+        if not account.change(current_password, new_password, new_username):
             return jsonify({'success': False, 'error': 'Current password is incorrect'}), 401
-
-        # Update credentials in memory (resets on server restart)
-        ADMIN_CREDENTIALS['password'] = new_password
-        if new_username:
-            ADMIN_CREDENTIALS['username'] = new_username
-            session['admin_username'] = new_username
-
         logger.info("Admin credentials updated")
-        return jsonify({'success': True, 'message': 'Credentials updated successfully'})
-
+        return jsonify(success=True, message='Credentials updated successfully',
+                       csrf_token=get_csrf_token(), reader_scope=account.reader_scope)
     except Exception as e:
         logger.error(f"Change password error: {e}")
         return jsonify({'success': False, 'error': 'System error'}), 500

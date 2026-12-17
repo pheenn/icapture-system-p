@@ -1,135 +1,64 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Admin Login | iCapture System</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Administrator sign-in | iCapture</title>
+    <link rel="icon" href="img/camera-mark.webp">
     <link rel="stylesheet" href="css/admin_login.css">
 </head>
-
 <body>
-    <!-- Animated background particles -->
-    <div class="bg-particles">
-        <div class="particle"></div>
-        <div class="particle"></div>
-        <div class="particle"></div>
-        <div class="particle"></div>
-        <div class="particle"></div>
-    </div>
-
-    <div class="login-wrapper">
-        <div class="login-card">
-            <!-- Logo / Branding -->
-            <div class="login-header">
-                <div class="logo-icon">
-                    <img src="img/icapture-logo.png" alt="iCapture camera logo" class="brand-logo-image">
-                </div>
-                <h1>iCapture</h1>
-                <p class="subtitle">Smart Monitoring System</p>
-            </div>
-
-            <!-- Login Form -->
-            <form id="adminLoginForm">
-                <div class="form-group">
+    <main class="login-layout">
+        <section class="sign-in">
+            <header class="brand"><img src="img/camera-mark.webp" alt=""><span>iCapture</span></header>
+            <div class="form-wrap">
+                <h1>Administrator sign-in</h1>
+                <p class="intro">Sign in to review traffic incidents and manage roadside cameras.</p>
+                <form id="adminLoginForm">
                     <label for="username">Username</label>
-                    <div class="input-wrapper">
-                        <span class="input-icon">👤</span>
-                        <input type="text" id="username" required placeholder="Enter username" autocomplete="username">
-                    </div>
-                </div>
-
-                <div class="form-group">
+                    <input type="text" id="username" required autocomplete="username" autocapitalize="none" spellcheck="false">
                     <label for="password">Password</label>
-                    <div class="input-wrapper">
-                        <span class="input-icon">🔒</span>
-                        <input type="password" id="password" required placeholder="Enter password"
-                            autocomplete="current-password">
-                    </div>
-                </div>
-
-                <div id="loginError" class="error-message"></div>
-
-                <button type="submit" class="btn-login" id="loginBtn">
-                    <span class="btn-text">Sign In</span>
-                    <span class="btn-loader" style="display:none;">⏳</span>
-                </button>
-            </form>
-
-            <div class="login-footer">
-                <p>🔒 Authorized Personnel Only</p>
+                    <div class="password-wrap"><input type="password" id="password" required autocomplete="current-password"><button id="showPassword" type="button" aria-label="Show password" aria-pressed="false">Show</button></div>
+                    <p id="loginError" role="alert" hidden></p>
+                    <button type="submit" id="loginBtn">Sign in <span aria-hidden="true">→</span></button>
+                </form>
             </div>
-        </div>
-    </div>
-
+            <footer>Municipality of Odiongan <span aria-hidden="true">·</span> Romblon</footer>
+        </section>
+        <aside class="illustration" aria-label="Roadside camera illustration">
+            <div class="art-caption"><span class="mark" aria-hidden="true"></span><span>Odiongan traffic monitoring</span></div>
+        </aside>
+    </main>
     <script>
-        // Check if already logged in
-        fetch('/api/admin/check-session')
-            .then(r => r.json())
-            .then(data => {
-                if (data.authenticated) {
-                    window.location.href = '/';
-                }
-            })
-            .catch(() => { });
-
-        // Handle login form
-        document.getElementById('adminLoginForm').addEventListener('submit', async (e) => {
-            e.preventDefault();
-
-            const errorEl = document.getElementById('loginError');
-            const btn = document.getElementById('loginBtn');
-            const btnText = btn.querySelector('.btn-text');
-            const btnLoader = btn.querySelector('.btn-loader');
-
-            errorEl.textContent = '';
-            errorEl.style.display = 'none';
-            btn.disabled = true;
-            btnText.style.display = 'none';
-            btnLoader.style.display = 'inline';
-
-            const username = document.getElementById('username').value.trim();
-            const password = document.getElementById('password').value;
-
+        const $ = id => document.getElementById(id);
+        function openWorkspace() { location.replace('/' + location.hash); }
+        fetch('/api/admin/check-session').then(r=>r.json()).then(s=>{if (s.authenticated) openWorkspace();}).catch(()=>{});
+        $('showPassword').onclick = () => {
+            const show = $('password').type === 'password';
+            $('password').type = show ? 'text' : 'password';
+            $('showPassword').textContent = show ? 'Hide' : 'Show';
+            $('showPassword').setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+            $('showPassword').setAttribute('aria-pressed',String(show));
+        };
+        $('adminLoginForm').onsubmit = async event => {
+            event.preventDefault();
+            const button = $('loginBtn'), error = $('loginError');
+            error.hidden = true;
+            button.disabled = true;
+            button.textContent = 'Signing in…';
             try {
-                const response = await fetch('/api/admin/login', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ username, password })
-                });
-
-                const data = await response.json();
-
-                if (data.success) {
-                    // Success animation then redirect
-                    btn.classList.add('success');
-                    btnText.textContent = '✓ Welcome!';
-                    btnText.style.display = 'inline';
-                    btnLoader.style.display = 'none';
-                    setTimeout(() => {
-                        window.location.href = '/';
-                    }, 600);
-                } else {
-                    errorEl.textContent = data.error || 'Login failed';
-                    errorEl.style.display = 'block';
-                    btn.disabled = false;
-                    btnText.style.display = 'inline';
-                    btnLoader.style.display = 'none';
-
-                    // Shake animation
-                    const card = document.querySelector('.login-card');
-                    card.classList.add('shake');
-                    setTimeout(() => card.classList.remove('shake'), 500);
-                }
-            } catch (err) {
-                errorEl.textContent = 'Connection error. Is the server running?';
-                errorEl.style.display = 'block';
-                btn.disabled = false;
-                btnText.style.display = 'inline';
-                btnLoader.style.display = 'none';
+                const response = await fetch('/api/admin/login', {method:'POST', headers:{'Content-Type':'application/json'},
+                    body:JSON.stringify({username:$('username').value.trim(),password:$('password').value})});
+                if (!response.ok) throw new Error(response.status === 401 ? 'The username or password is incorrect.' : 'Sign-in is unavailable. Try again.');
+                openWorkspace();
+            } catch (failure) {
+                error.textContent = failure instanceof TypeError ? 'Cannot reach iCapture. Check your connection and try again.' : failure.message;
+                error.hidden = false;
+                button.disabled = false;
+                button.textContent = 'Sign in →';
+                $('password').focus();
             }
-        });
+        };
     </script>
 </body>
-
 </html>

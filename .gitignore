@@ -39,31 +39,46 @@ Thumbs.db
 desktop.ini
 
 # Project Specific
-# Private input clips and local replay reports
+# Private recordings, evidence, credentials, runtime state and setup tools
 /local/
+/data/
+/backend/data/
+/backend/models/
+/kernel.errors.txt
 *.mp4
 *.mov
 *.avi
 *.mkv
 *.m4v
-data/violations/
-data/evidence/
-data/archive/
+*.webm
+*.mjpeg
 .artifacts/
+/.cache/
 .tmp_test_video/
 *.log.*
 *.onnx
-data/logs/
 *.log
 
 # Database
 *.db
 *.sqlite
 *.sqlite3
+*.dump
+*.sql
+!/database/*.sql
+*.sql.gz
+*.dpapi
+*.cnf
+*.pem
+*.key
+*.bundle
+*.zip
 
 # Environment Variables
 .env
-.env.local
+.env.*
+!.env.example
+env.recovered
 
 # XAMPP/MySQL
 xampp/

@@ -15,7 +15,7 @@ class Logger:
     _loggers = {}
     
     @staticmethod
-    def get_logger(name, log_dir='data/logs', level=logging.INFO):
+    def get_logger(name, log_dir=None, level=logging.INFO):
         """
         Get or create a logger instance
         
@@ -39,7 +39,7 @@ class Logger:
             return logger
         
         # Create log directory
-        log_path = Path(log_dir)
+        log_path = Path(log_dir) if log_dir else Path(__file__).resolve().parents[2] / 'data' / 'logs'
         log_path.mkdir(parents=True, exist_ok=True)
         
         # File handler (rotating)
@@ -53,6 +53,8 @@ class Logger:
         file_handler.setLevel(level)
         
         # Console handler
+        # Redirected Windows consoles often use cp1252. Keep UTF-8 file logs
+        # intact and escape any unrepresentable status symbols on the console.
         console_handler = logging.StreamHandler(sys.stdout)
         console_handler.setLevel(level)
         
@@ -62,7 +64,13 @@ class Logger:
             datefmt='%Y-%m-%d %H:%M:%S'
         )
         file_handler.setFormatter(formatter)
-        console_handler.setFormatter(formatter)
+        class ConsoleFormatter(logging.Formatter):
+            def format(self, record):
+                value = super().format(record)
+                encoding = getattr(console_handler.stream, 'encoding', None) or 'utf8'
+                return value.encode(encoding, 'backslashreplace').decode(encoding)
+
+        console_handler.setFormatter(ConsoleFormatter(formatter._fmt, formatter.datefmt))
         
         # Add handlers
         logger.addHandler(file_handler)

@@ -86,7 +86,7 @@ def main():
         BACKEND / 'models/helmet/helmet.onnx', BACKEND / 'models/yolov5/best.pt'))
     if not helmet_installed or not (BACKEND / 'yolov5su.pt').is_file():
         print('Installing missing model files and checking their hashes ...', flush=True)
-        flags = ['--motorcycle-only'] if helmet_installed else []
+        flags = ['--motorcycle-only'] if helmet_installed else ['--without-plate']
         subprocess.run(python + [str(BACKEND / 'setup_models.py'), *flags], cwd=ROOT, check=True)
 
     output = ROOT / 'local' / 'reviews' / datetime.now().strftime('%Y%m%d-%H%M%S-%f')

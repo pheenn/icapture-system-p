@@ -50,6 +50,8 @@ class CameraStream:
         
         self.cap = None
         self.frame = None
+        self.sequence = 0
+        self.captured_at = self.timestamp = None
         self.running = False
         self.thread = None
         self.frame_lock = threading.Lock()
@@ -58,7 +60,7 @@ class CameraStream:
         self.last_lighting_warning = 0
         self.lighting_warning_interval = 5  # seconds between warnings
         
-        logger.info(f"CameraStream initialized: {camera_id} @ {stream_url}")
+        logger.info("CameraStream initialized: %s", camera_id)
     
     def connect(self):
         """Connect to camera with retry logic"""
@@ -75,7 +77,7 @@ class CameraStream:
                 else:
                     logger.warning(f"Camera {self.camera_id} failed to open")
             except Exception as e:
-                logger.error(f"Camera connection error: {e}")
+                logger.error("Camera connection error (%s)", type(e).__name__)
             
             if attempt < CAMERA_RETRY_ATTEMPTS - 1:
                 time.sleep(CAMERA_RETRY_DELAY * (attempt + 1))  # Exponential backoff
@@ -137,14 +139,19 @@ class CameraStream:
             try:
                 ret, frame = self.cap.read()
                 
-                if ret:
+                if ret and frame is not None and frame.size:
+                    captured_at, timestamp = time.monotonic(), time.time()
                     # Defense Feature: Check lighting quality
                     self._check_lighting(frame)
                     
                     with self.frame_lock:
                         self.frame = frame
+                        self.sequence += 1
+                        self.captured_at, self.timestamp = captured_at, timestamp
                     consecutive_failures = 0
                 else:
+                    with self.frame_lock:
+                        self.frame = None
                     consecutive_failures += 1
                     logger.warning(f"Camera {self.camera_id}: Frame read failed ({consecutive_failures}/{max_failures})")
                     
@@ -158,7 +165,7 @@ class CameraStream:
                 
                 time.sleep(self.frame_delay)
             except Exception as e:
-                logger.error(f"Camera {self.camera_id} capture error: {e}")
+                logger.error("Camera %s capture error (%s)", self.camera_id, type(e).__name__)
                 time.sleep(1)
     
     def get_frame(self):
@@ -259,6 +266,19 @@ class VideoCaptureManager:
             return camera.get_frame()
         return None
     
+    def next_sample(self, camera_type, after):
+        """Return a new decoded image with its original arrival clocks at most once."""
+        camera = self.cameras.get(camera_type)
+        if camera is None:
+            return None
+        with camera.frame_lock:
+            if camera.frame is None or camera.sequence == after:
+                return None
+            frame = camera.frame
+            info = dict(sequence=camera.sequence, captured_at=camera.captured_at,
+                        timestamp=camera.timestamp)
+        return frame, float(np.mean(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))), info
+
     def get_frame_with_quality_check(self, camera_type):
         """
         Get frame with lighting quality information

@@ -6,7 +6,7 @@ path-traversal-proof evidence resolution, and storage reconciliation.
 
 import os
 import shutil
-import time
+import hashlib
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -33,20 +33,16 @@ LEGACY_ROOT = Path(EVIDENCE_STORAGE_CONFIG['legacy_dir']).resolve()
 def get_archive_dir() -> Path:
     """Returns the currently configured archive directory as a resolved Path."""
     custom_path = storage_settings.get_setting('archive_storage_path', '')
-    if custom_path and str(custom_path).strip():
-        p = Path(custom_path.strip()).resolve()
-        p.mkdir(parents=True, exist_ok=True)
-        return p
-    default_p = Path(EVIDENCE_STORAGE_CONFIG['archive_dir']).resolve()
-    default_p.mkdir(parents=True, exist_ok=True)
-    return default_p
+    return Path(str(custom_path).strip() or EVIDENCE_STORAGE_CONFIG['archive_dir']).resolve()
 
 
 def get_quarantine_dir() -> Path:
     """Returns the quarantine directory on the archive volume."""
     archive_dir = get_archive_dir()
+    if not archive_dir.is_dir():
+        raise OSError('Archive storage is offline')
     q = archive_dir / '.quarantine'
-    q.mkdir(parents=True, exist_ok=True)
+    q.mkdir(exist_ok=True)
     return q
 
 
@@ -129,7 +125,7 @@ def optimize_and_save_image(
 
 
 def save_evidence_image(
-    image: np.ndarray,
+    image: np.ndarray | bytes,
     violation_code: str,
     image_type: str = 'face',  # 'face' or 'plate'
     timestamp: Optional[datetime] = None
@@ -156,7 +152,13 @@ def save_evidence_image(
     sub_dir.mkdir(parents=True, exist_ok=True)
     full_path = sub_dir / filename
 
-    file_size = optimize_and_save_image(image, full_path)
+    if isinstance(image, bytes):
+        # Rider photos are already encoded at their source crop resolution.
+        from modules.review_journal import publish_once
+        publish_once(full_path, image)
+        file_size = len(image)
+    else:
+        file_size = optimize_and_save_image(image, full_path)
 
     # Relative path stored for reference
     rel_path = f"evidence/{year_str}/{month_str}/{day_str}/{filename}"
@@ -196,8 +198,12 @@ def resolve_evidence_file(violation_id: int, image_type: str) -> Tuple[Optional[
     if not row:
         return None, None, "Violation not found"
 
-    stored_path_str = row[1]
-    status = row[2] or 'active'
+    return resolve_stored_photo(row[1], row[2])
+
+
+def resolve_stored_photo(stored_path_str, status, *, archive_dir=None):
+    """Resolve a reference from an already retrieved or locked violation row."""
+    status = status or 'active'
 
     if status == 'expired' or not stored_path_str:
         return None, status, "Evidence has expired or was removed"
@@ -207,16 +213,17 @@ def resolve_evidence_file(violation_id: int, image_type: str) -> Tuple[Optional[
     clean_str = stored_path_str.replace('\\', '/')
     if clean_str.startswith('/api/images/'):
         clean_str = clean_str[len('/api/images/'):]
+    elif clean_str.startswith('api/images/'):
+        clean_str = clean_str[len('api/images/'):]
     elif clean_str.startswith('/api/evidence/'):
         clean_str = clean_str[len('/api/evidence/'):]
-
-    archive_dir = get_archive_dir()
 
     # Determine physical file
     candidate_path = None
     allowed_root = None
 
     if status == 'archived':
+        archive_dir = archive_dir or get_archive_dir()
         allowed_root = archive_dir
         if clean_str.startswith('archive/'):
             sub = clean_str[len('archive/'):]
@@ -282,7 +289,7 @@ def archive_violation_evidence(violation_id: int, conn) -> Tuple[bool, Optional[
         SELECT id, rider_image_path, plate_image_path, evidence_status,
                is_preserved, is_under_review, retention_until, evidence_size
         FROM violations
-        WHERE id = %s
+        WHERE id = %s AND retention_until <= NOW()
         FOR UPDATE
     """, (violation_id,))
     row = cursor.fetchone()
@@ -301,64 +308,38 @@ def archive_violation_evidence(violation_id: int, conn) -> Tuple[bool, Optional[
     if retention_until is None:
         return False, "Legacy unmanaged record (retention_until is NULL)", 0
 
-    # Locate source files
-    files_to_archive = []  # list of (source_path, target_rel_path, target_full_path)
-    for p_str, img_type in [(rider_path, 'rider'), (plate_path, 'plate')]:
-        if not p_str:
+    if not archive_dir.is_dir():
+        return False, "Archive storage is unavailable", 0
+    files_to_archive = []
+    for reference, kind in ((rider_path, 'rider'), (plate_path, 'plate')):
+        if not reference:
             continue
-        clean = p_str.replace('\\', '/')
-        if clean.startswith('/api/images/'):
-            clean = clean[len('/api/images/'):]
-
-        # Determine source
-        src = None
-        if clean.startswith('evidence/'):
-            src = (ACTIVE_ROOT / clean[len('evidence/'):]).resolve()
-        elif clean.startswith('violations/'):
-            src = (LEGACY_ROOT / clean[len('violations/'):]).resolve()
-        else:
-            src = (DATA_DIR / clean).resolve()
-
-        if src and src.is_file():
-            # Target archive path: archive_root / YYYY / MM / DD / filename
-            rel_sub = src.name
-            try:
-                # Retain date partition if possible
-                parts = src.parts
-                rel_parts = parts[-4:]  # year, month, day, filename
-                if len(rel_parts) == 4 and rel_parts[0].isdigit():
-                    target_sub = Path(*rel_parts)
-                else:
-                    target_sub = Path(datetime.now().strftime('%Y/%m/%d')) / src.name
-            except Exception:
-                target_sub = Path(datetime.now().strftime('%Y/%m/%d')) / src.name
-
-            target_full = archive_dir / target_sub
-            target_rel = f"archive/{target_sub.as_posix()}"
-            files_to_archive.append((src, target_rel, target_full, img_type))
-
+        src, _, error = resolve_stored_photo(reference, 'active')
+        if error or not any(is_path_safe(src, root) for root in (ACTIVE_ROOT, LEGACY_ROOT)):
+            return False, "Source evidence is missing or outside managed storage", 0
+        parts = src.parts[-4:]
+        target = (Path(*parts) if len(parts) == 4 and all(x.isdigit() for x in parts[:3])
+                  else Path(datetime.now().strftime('%Y/%m/%d')) / src.name)
+        dest = archive_dir / target
+        if not is_path_safe(dest, archive_dir) or dest.exists() or src == dest:
+            return False, "Archive destination is occupied or invalid", 0
+        files_to_archive.append((src, 'archive/' + target.as_posix(), dest, kind))
     if not files_to_archive:
-        # Mark as archived anyway if files were already gone or none existed
-        cursor.execute("""
-            UPDATE violations
-            SET evidence_status = 'archived',
-                archived_at = NOW(),
-                archive_until = DATE_ADD(NOW(), INTERVAL %s DAY)
-            WHERE id = %s
-        """, (archive_retention_days, violation_id))
-        conn.commit()
-        return True, "No physical files to archive; marked archived in database", 0
+        return False, "No physical evidence to archive", 0
 
     # Step 2: Copy files to archive
     copied = []
     try:
         for src, target_rel, target_full, img_type in files_to_archive:
             target_full.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(str(src), str(target_full))
-            # Step 3: Verify copy
-            if not target_full.is_file() or target_full.stat().st_size != src.stat().st_size:
-                raise IOError(f"Archive copy verification failed for {target_full}")
-            copied.append((src, target_rel, target_full, img_type))
+            with src.open('rb') as original, target_full.open('xb') as output:
+                copied.append((src, target_rel, target_full, img_type))
+                shutil.copyfileobj(original, output)
+                output.flush()
+                os.fsync(output.fileno())
+            with src.open('rb') as original, target_full.open('rb') as saved:
+                if hashlib.file_digest(original, 'sha256').digest() != hashlib.file_digest(saved, 'sha256').digest():
+                    raise IOError("Archive copy verification failed")
     except Exception as e:
         # Clean up copied files on failure
         for _, _, target_full, _ in copied:
@@ -439,7 +420,7 @@ def expire_violation_evidence(violation_id: int, conn) -> Tuple[bool, Optional[s
         SELECT id, rider_image_path, plate_image_path, evidence_status,
                is_preserved, is_under_review, archive_until, evidence_size
         FROM violations
-        WHERE id = %s
+        WHERE id = %s AND archive_until <= NOW()
         FOR UPDATE
     """, (violation_id,))
     row = cursor.fetchone()
@@ -460,18 +441,15 @@ def expire_violation_evidence(violation_id: int, conn) -> Tuple[bool, Optional[s
     for p_str in (rider_path, plate_path):
         if not p_str:
             continue
-        clean = p_str.replace('\\', '/')
-        if clean.startswith('archive/'):
-            clean = clean[len('archive/'):]
-
-        candidate = (archive_dir / clean).resolve()
-        if not candidate.is_file():
-            # Check legacy / active
-            candidate = (DATA_DIR / clean).resolve()
-
-        if candidate.is_file():
-            q_dest = quarantine_dir / f"exp_{violation_id}_{candidate.name}"
-            files_to_quarantine.append((candidate, q_dest))
+        candidate, _, error = resolve_stored_photo(p_str, 'archived', archive_dir=archive_dir)
+        if error or not is_path_safe(candidate, archive_dir):
+            return False, "Archive file is missing or outside the archive", 0
+        q_dest = quarantine_dir / f"exp_{violation_id}_{candidate.name}"
+        if q_dest.exists() or not is_path_safe(q_dest, archive_dir):
+            return False, "Quarantine destination unavailable", 0
+        files_to_quarantine.append((candidate, q_dest))
+    if not files_to_quarantine:
+        return False, "No physical evidence to expire", 0
 
     # Step 3: Move to quarantine
     quarantined = []
@@ -508,6 +486,7 @@ def expire_violation_evidence(violation_id: int, conn) -> Tuple[bool, Optional[s
             WHERE id = %s
         """, (violation_id,))
 
+        cursor.execute("DELETE FROM rider_review_photos WHERE violation_id=%s", (violation_id,))
         # Step 6: COMMIT database transaction
         conn.commit()
     except Exception as e:
@@ -527,7 +506,7 @@ def expire_violation_evidence(violation_id: int, conn) -> Tuple[bool, Optional[s
             if q_dest.is_file():
                 q_dest.unlink()
         except Exception as e:
-            logger.warning(f"Failed to permanently delete quarantined file {q_dest}: {e}. Will be cleaned by reconciliation.")
+            logger.warning(f"Failed to permanently delete quarantined file {q_dest}: {e}. Inspect it in the read-only storage report.")
 
     # Step 8: Audit log
     cursor.execute("""
@@ -558,6 +537,8 @@ def measure_directory_usage(directory_path: Path) -> Tuple[int, int]:
             if '.quarantine' in dirs:
                 dirs.remove('.quarantine')
             for f in files:
+                if f == '.icapture-root':
+                    continue
                 fp = os.path.join(root, f)
                 try:
                     total_bytes += os.path.getsize(fp)
@@ -630,114 +611,26 @@ def get_physical_storage_status() -> Dict[str, Any]:
 
 
 def reconcile_storage() -> List[str]:
-    """
-    Idempotent reconciliation between DB records and storage filesystems:
-    1. Active records whose physical file is missing -> mark expired, log missing_evidence
-    2. Archived records whose physical file is missing -> mark expired, log missing_evidence
-    3. Archived records with stale active copies remaining -> remove stale active copy
-    4. Expired records with files still on disk -> delete orphan files
-    5. Clean up stale files in quarantine (> 24 hours old)
-    """
-    issues = []
-    archive_dir = get_archive_dir()
-    quarantine_dir = get_quarantine_dir()
-
-    conn = engine.raw_connection()
-    cursor = conn.cursor()
-
-    try:
-        # 1. Missing active evidence
-        cursor.execute("""
-            SELECT id, rider_image_path, plate_image_path
-            FROM violations
-            WHERE evidence_status = 'active'
-              AND retention_until IS NOT NULL
-        """)
-        active_rows = cursor.fetchall()
-        for v_id, r_path, p_path in active_rows:
-            missing_any = False
-            for p in (r_path, p_path):
-                if p:
-                    f = resolve_active_reference(p)
-                    if f is None or not f.is_file():
-                        missing_any = True
-            if missing_any:
-                cursor.execute("""
-                    UPDATE violations
-                    SET evidence_status = 'expired', evidence_deleted_at = NOW(),
-                        rider_image_path = NULL, plate_image_path = NULL
-                    WHERE id = %s
-                """, (v_id,))
-                cursor.execute("""
-                    INSERT INTO audit_logs (action, target_type, target_id, details, created_at)
-                    VALUES ('missing_evidence', 'violation', %s, %s, NOW())
-                """, (v_id, json.dumps({'violation_id': v_id, 'note': 'Active file missing during reconciliation'})))
-                issues.append(f"Reconciled missing active evidence for violation {v_id}")
-
-        # 2. Missing archive evidence
-        cursor.execute("""
-            SELECT id, rider_image_path, plate_image_path
-            FROM violations
-            WHERE evidence_status = 'archived'
-        """)
-        archived_rows = cursor.fetchall()
-        for v_id, r_path, p_path in archived_rows:
-            missing_any = False
-            for p in (r_path, p_path):
-                if p:
-                    clean = p.replace('\\', '/')
-                    if clean.startswith('archive/'):
-                        f = archive_dir / clean[len('archive/'):]
-                    else:
-                        f = archive_dir / clean
-                    if not f.exists():
-                        missing_any = True
-            if missing_any:
-                cursor.execute("""
-                    UPDATE violations
-                    SET evidence_status = 'expired', evidence_deleted_at = NOW(),
-                        rider_image_path = NULL, plate_image_path = NULL
-                    WHERE id = %s
-                """, (v_id,))
-                cursor.execute("""
-                    INSERT INTO audit_logs (action, target_type, target_id, details, created_at)
-                    VALUES ('missing_evidence', 'violation', %s, %s, NOW())
-                """, (v_id, json.dumps({'violation_id': v_id, 'note': 'Archived file missing during reconciliation'})))
-                issues.append(f"Reconciled missing archive evidence for violation {v_id}")
-
-        # 3. Archived records with stale active copies
-        for v_id, r_path, p_path in archived_rows:
-            for p in (r_path, p_path):
-                if p:
-                    clean = p.replace('\\', '/')
-                    fname = Path(clean).name
-                    # Check if matching file exists in active directory
-                    for active_match in ACTIVE_ROOT.rglob(fname):
-                        if active_match.is_file():
-                            try:
-                                active_match.unlink()
-                                issues.append(f"Removed stale active copy {active_match.name} for archived violation {v_id}")
-                            except Exception as e:
-                                logger.warning(f"Could not remove stale active copy: {e}")
-
-        # 4. Clean quarantine files older than 24 hours
-        now_ts = time.time()
-        for q_file in quarantine_dir.glob('*'):
-            if q_file.is_file():
-                try:
-                    if now_ts - q_file.stat().st_mtime > 86400:
-                        q_file.unlink()
-                        issues.append(f"Purged stale quarantine file {q_file.name}")
-                except Exception:
-                    pass
-
-        conn.commit()
-    except Exception as e:
-        conn.rollback()
-        logger.error(f"Reconciliation error: {e}")
-        issues.append(f"Reconciliation failed: {e}")
-    finally:
-        cursor.close()
-        conn.close()
-
+    """Inspect only. Missing mounts, replicas and interrupted jobs must stay recoverable."""
+    archive = get_archive_dir()
+    roots = {'active': ACTIVE_ROOT, 'legacy': LEGACY_ROOT, 'archived': archive}
+    issues = [f'{kind} directory unavailable' for kind, root in roots.items() if not root.is_dir()]
+    referenced = set()
+    with engine.connect() as conn:
+        rows = conn.exec_driver_sql(
+            "SELECT id, evidence_status, rider_image_path, plate_image_path FROM violations")
+        for vid, status, rider, plate in rows:
+            for kind, reference in (('rider', rider), ('plate', plate)):
+                if not reference:
+                    continue
+                photo, _, error = resolve_stored_photo(reference, status, archive_dir=archive)
+                if error or (status == 'archived' and not photo.is_relative_to(archive)):
+                    issues.append(f'Violation {vid} needs a {kind} evidence check')
+                if photo:
+                    referenced.add(photo)
+    for kind, root in roots.items():
+        if root.is_dir():
+            for path in root.rglob('*'):
+                if path.is_file() and path.name != '.icapture-root' and path.resolve() not in referenced:
+                    issues.append(f'Unreferenced {kind} file: {path.relative_to(root).as_posix()}')
     return issues

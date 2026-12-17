@@ -33,7 +33,7 @@
                 requestOptions.headers = headers;
             }
             const response = await fetch(url, requestOptions);
-            if (response.status === 401) window.location.href = '/admin_login.html';
+            if (response.status === 401) window.location.href = '/admin_login.html' + location.hash;
             return response;
         }
     };
@@ -52,7 +52,7 @@
                 }
             })
             .catch(() => {
-                window.location.href = '/admin_login.html';
+                window.location.href = '/admin_login.html' + location.hash;
             });
     }
 
@@ -63,9 +63,11 @@
             logoutBtn.addEventListener('click', async (e) => {
                 e.preventDefault();
                 try {
-                    await window.iCaptureAuth.fetch('/api/admin/logout', { method: 'POST' });
+                    const res = await window.iCaptureAuth.fetch('/api/admin/logout', { method: 'POST' });
+                    if (!res.ok) throw new Error('Sign out failed');
                 } catch (err) {
-                    // Even if request fails, redirect to login
+                    showToast('Unable to sign out. Check the connection and try again.', 'error');
+                    return;
                 }
                 window.location.href = '/admin_login.html';
             });
@@ -112,6 +114,8 @@
                     const data = await response.json();
 
                     if (data.success) {
+                        setSessionData(data);
+                        window.dispatchEvent(new CustomEvent('icapture-account', {detail:data}));
                         resultEl.textContent = '✓ Credentials updated successfully!';
                         resultEl.className = 'settings-result success';
                         resultEl.style.display = 'block';
@@ -131,53 +135,6 @@
                     resultEl.textContent = 'Connection error. Please try again.';
                     resultEl.className = 'settings-result error';
                     resultEl.style.display = 'block';
-                }
-            });
-        }
-        // ========== SETTINGS: API KEY REVEAL ==========
-        const revealBtn = document.getElementById('revealApiKey');
-        if (revealBtn) {
-            revealBtn.addEventListener('click', () => {
-                const apiInput = document.getElementById('apiKey');
-                if (apiInput.type === 'password') {
-                    apiInput.type = 'text';
-                    revealBtn.textContent = 'Hide';
-                } else {
-                    apiInput.type = 'password';
-                    revealBtn.textContent = 'Reveal';
-                }
-            });
-        }
-
-        // ========== SETTINGS: SAVE CONFIG ==========
-        const saveConfigBtn = document.getElementById('saveConfig');
-        if (saveConfigBtn) {
-            saveConfigBtn.addEventListener('click', () => {
-                // Show success toast
-                const toast = document.getElementById('toast');
-                if (toast) {
-                    toast.textContent = '✓ Configuration saved successfully!';
-                    toast.classList.add('show');
-                    setTimeout(() => toast.classList.remove('show'), 3000);
-                }
-            });
-        }
-
-        // ========== SETTINGS: DISCARD CHANGES ==========
-        const discardBtn = document.getElementById('discardChanges');
-        if (discardBtn) {
-            discardBtn.addEventListener('click', () => {
-                document.getElementById('siteName').value = 'Main Traffic Hub - Zone A';
-                document.getElementById('timezone').selectedIndex = 0;
-                document.getElementById('soundAlerts').checked = false;
-                document.getElementById('weeklyReports').checked = true;
-                document.querySelector('input[name="logLevel"][value="info"]').checked = true;
-
-                const toast = document.getElementById('toast');
-                if (toast) {
-                    toast.textContent = 'Changes discarded.';
-                    toast.classList.add('show');
-                    setTimeout(() => toast.classList.remove('show'), 2500);
                 }
             });
         }

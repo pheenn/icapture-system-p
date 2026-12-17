@@ -33,6 +33,23 @@ class RiderTrackerTests(unittest.TestCase):
 
         self.assertEqual(first['tracking_id'], second['tracking_id'])
 
+    def test_clipped_motorcycle_still_has_one_rider_at_the_edge(self):
+        def head(box, motorcycle):
+            return dict(bbox=box, motorcycle_match=dict(matched_motorcycle=dict(
+                _track_id=7, bbox=motorcycle)))
+        # The bike exits right. Its box shortens abruptly, while the head
+        # continues along the same trajectory in the full image.
+        observations = [
+            head([671, 123, 736, 206], [537, 243, 963, 571]),
+            head([742, 122, 817, 214], [586, 254, 1023, 570]),
+            head([850, 121, 943, 227], [659, 349, 1024, 570])]
+        for i, item in enumerate(observations):
+            self.tracker.assign('road', [item], (576, 1024, 3), now=6+i*.25)
+        self.assertEqual(len({o['tracking_id'] for o in observations}), 1)
+        away = head([450, 122, 540, 210], [659, 349, 1024, 570])
+        self.tracker.assign('road', [away], (576, 1024, 3), now=6.75)
+        self.assertNotEqual(away['tracking_id'], observations[-1]['tracking_id'])
+
     def test_expired_track_is_not_reused(self):
         first = self.detection([200, 150, 300, 300])
         later = self.detection([205, 155, 305, 305])

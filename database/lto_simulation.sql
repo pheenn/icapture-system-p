@@ -3,12 +3,12 @@
 -- WITH Transaction History and Document Completeness Tracking
 -- For academic demonstration purposes only
 
-USE icapture_db;
+-- Run via backend/install_lto.py against the explicitly configured database.
 
 -- ========================================
 -- 1. LTO Vehicle Registration Table (Enhanced)
 -- ========================================
-CREATE TABLE IF NOT EXISTS lto_vehicles (
+CREATE TABLE lto_vehicles (
     id INT AUTO_INCREMENT PRIMARY KEY,
     plate_number VARCHAR(20) NOT NULL UNIQUE,
     vehicle_type VARCHAR(50) NOT NULL,
@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS lto_vehicles (
 -- ========================================
 -- 2. NEW: LTO Transaction History Table
 -- ========================================
-CREATE TABLE IF NOT EXISTS lto_transactions (
+CREATE TABLE lto_transactions (
     id INT AUTO_INCREMENT PRIMARY KEY,
     plate_number VARCHAR(20) NOT NULL,
     transaction_type ENUM(
@@ -191,7 +191,7 @@ UPDATE lto_vehicles SET total_violations = 1, total_unpaid_fines = 5000.00, last
 -- ========================================
 
 -- View: Complete Owner Lookup with Document Status
-CREATE OR REPLACE VIEW lto_owner_lookup AS
+CREATE VIEW lto_owner_lookup AS
 SELECT 
     v.plate_number,
     v.owner_name,
@@ -230,7 +230,7 @@ SELECT
 FROM lto_vehicles v;
 
 -- View: Recent Transactions
-CREATE OR REPLACE VIEW lto_recent_transactions AS
+CREATE VIEW lto_recent_transactions AS
 SELECT 
     t.id,
     t.plate_number,
@@ -246,7 +246,7 @@ ORDER BY t.transaction_date DESC
 LIMIT 100;
 
 -- View: Vehicles with Unpaid Violations
-CREATE OR REPLACE VIEW lto_unpaid_violations AS
+CREATE VIEW lto_unpaid_violations AS
 SELECT 
     v.plate_number,
     v.owner_name,
@@ -260,7 +260,7 @@ WHERE v.total_unpaid_fines > 0
 ORDER BY v.total_unpaid_fines DESC;
 
 -- View: Incomplete Registrations
-CREATE OR REPLACE VIEW lto_incomplete_registrations AS
+CREATE VIEW lto_incomplete_registrations AS
 SELECT 
     plate_number,
     owner_name,

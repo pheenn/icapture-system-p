@@ -20,8 +20,12 @@ class VideoTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.clip = Path(tmp.name) / 'sample.avi'
         video = cv2.VideoWriter(str(self.clip), cv2.VideoWriter_fourcc(*'MJPG'), 10, (640, 480))
+        texture = np.random.default_rng(8).integers(0, 256, (130, 110, 1), dtype=np.uint8)
         for x in range(0, 110, 10):
-            video.write(np.full((480, 640, 3), x, np.uint8))
+            frame = np.full((480, 640, 3), x, np.uint8)
+            frame[250:380, 100+x:210+x] = texture
+            frame[165:200, 140+x:175+x] = texture[:35, :35]
+            video.write(frame)
         video.release()
         with patch.object(MotorcycleDetector, '_load_model'):
             self.motorcycles = MotorcycleDetector()
@@ -42,19 +46,21 @@ class VideoTests(unittest.TestCase):
         self.assertEqual(result['sampled_frames'], 6)
         self.assertEqual(result['detections']['no_helmet'], 6)
         self.assertEqual(len(result['alerts']), 1)
-        self.assertAlmostEqual(result['alerts'][0]['confirmed_seconds'], .8)
+        self.assertAlmostEqual(result['alerts'][0]['confirmed_seconds'], 1.)
         self.assertEqual(list(self.clip.parent.iterdir()), [self.clip])
 
     def test_replay_time_limit(self):
         result = replay_video(self.clip, self.heads, self.motorcycles, fps=5, max_seconds=.5)
         self.assertEqual(result['sampled_frames'], 3)
-        self.assertFalse(result['alerts'])
+        self.assertEqual(len(result['alerts']), 1)
+        self.assertLess(result['alerts'][0]['confirmed_seconds'], .5)
+        self.assertEqual(result['alerts'][0]['review_reason'], 'Repeated detections')
 
     def test_bad_video_fails_instead_of_reporting_no_alerts(self):
         with self.assertRaises(ValueError):
             replay_video(self.clip.with_name('missing.avi'), self.heads, self.motorcycles, fps=4)
 
-    def test_review_exports_sampled_video_and_the_earlier_best_evidence(self):
+    def test_review_tracks_all_source_frames_and_keeps_the_earlier_best_evidence(self):
         def higher_score_before_confirmation(frame):
             head = self.heads(frame)[0]
             if 55 < frame[0, 0, 0] < 65:
@@ -66,26 +72,39 @@ class VideoTests(unittest.TestCase):
                               fps=5, review_dir=folder)
         self.assertEqual(json.loads((folder / 'report.json').read_text()), result)
         self.assertEqual(len(result['alerts']), 1)
-        self.assertAlmostEqual(result['alerts'][0]['confirmed_seconds'], .8)
+        self.assertEqual(result['sampled_frames'], 6)
+        self.assertEqual(result['detections'], {'no_helmet': 6, 'motorcycle': 6})
+        self.assertAlmostEqual(result['alerts'][0]['confirmed_seconds'], 1.)
         self.assertAlmostEqual(result['alerts'][0]['evidence_seconds'], .6)
         page = (folder / 'index.html').read_text(encoding='utf-8')
         self.assertIn('review.mp4', page)
         self.assertIn('alert-001.jpg', page)
         photo = cv2.imread(str(folder / 'alert-001.jpg'))
-        # The selected source frame is gray 60, the confirmation frame gray 80.
-        self.assertAlmostEqual(float(photo[400, 500, 0]), 60, delta=3)
-        self.assertGreater(int(photo[185, 200, 2]), 140)  # red head outline
+        # Head and bike in the input are grayscale. Colored tracking overlays belong only to the video.
+        self.assertAlmostEqual(float(photo[0, 0, 0]), 60, delta=3)
+        views = result['alerts'][0]['photos']
+        self.assertEqual(len({v['evidence_seconds'] for v in views}), 3)
+        for view in views:
+            image = cv2.imread(str(folder / view['image']))
+            self.assertLess(int(np.ptp(image.astype(int), axis=2).max()), 6)
+            self.assertIn(view['image'], page)
         cap = cv2.VideoCapture(str(folder / 'review.mp4'))
         try:
-            self.assertAlmostEqual(cap.get(cv2.CAP_PROP_FPS), 5, places=2)
+            self.assertAlmostEqual(cap.get(cv2.CAP_PROP_FPS), 10, places=2)
             frames = []
             while True:
                 ok, frame = cap.read()
                 if not ok:
                     break
                 frames.append(frame)
-            self.assertEqual(len(frames), 6)
-            self.assertGreater(int(frames[4][185, 220, 2]), 140)
+            self.assertEqual(len(frames), 11)
+            for index, frame in enumerate(frames):
+                x = 10 * index
+                # Gray source pixels cannot produce these blue and yellow/red edges.
+                bike = frame[310, 100+x-2:100+x+3].astype(int)
+                self.assertGreater((bike[:, 0] - bike[:, 2]).max(), 90, index)
+                head = frame[185, 140+x-2:140+x+3].astype(int)
+                self.assertGreater((head[:, 2] - head[:, 0]).max(), 90, index)
         finally:
             cap.release()
 
@@ -97,6 +116,12 @@ class VideoTests(unittest.TestCase):
         self.assertFalse(list(folder.glob('*.jpg')))
         self.assertIn('review.mp4', (folder / 'index.html').read_text(encoding='utf-8'))
         self.assertGreater((folder / 'review.mp4').stat().st_size, 0)
+        cap = cv2.VideoCapture(str(folder / 'review.mp4'))
+        try:
+            self.assertEqual(int(cap.get(cv2.CAP_PROP_FRAME_COUNT)), 5)
+            self.assertEqual(result['sampled_frames'], 2)
+        finally:
+            cap.release()
 
     def test_failed_inference_leaves_no_partial_review(self):
         folder = self.clip.parent / 'incomplete'

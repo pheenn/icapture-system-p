@@ -9,9 +9,11 @@ import pymysql
 from pymysql import cursors
 from datetime import datetime, timedelta
 import json
+from hashlib import sha256
 import sys
 from pathlib import Path
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 # Add parent directory to path for imports
 sys.path.append(str(Path(__file__).parent.parent))
@@ -25,6 +27,9 @@ from utils.logger import get_logger
 from modules.db_pool import get_db_session, execute_query, retry_on_db_error, engine
 
 logger = get_logger('database')
+
+# Dismissal archives the review record independently of its evidence lifecycle.
+ACTIVE_VIOLATIONS = "(status IS NULL OR status <> 'dismissed')"
 
 class DatabaseManager:
     """
@@ -114,13 +119,6 @@ class DatabaseManager:
             retention_days = int(storage_settings.get_setting('retention_days', 90))
             retention_until = datetime.now() + timedelta(days=retention_days)
 
-            # Link the naturally recognized plate to the local LTO simulation
-            # before saving the violation. Compare normalized values so an OCR
-            # result such as ABC1234 still matches an LTO row stored as
-            # ABC-1234.
-            plate_number = violation_data.get('plate_number')
-            lto_data, lto_status = self._lookup_owner(plate_number)
-
             # Evidence is saved before the database insert. Reuse that code so
             # the row and both evidence filenames remain permanently linked.
             violation_code = (
@@ -130,22 +128,19 @@ class DatabaseManager:
             
             query = text("""
                 INSERT INTO violations (
-                    violation_code, plate_number,
-                    lto_owner_name, lto_lookup_status,
-                    lto_document_status, lto_has_unpaid_fines,
+                    violation_code, plate_suggestion,
                     violation_type,
                     rider_image_path, plate_image_path,
                     camera_location, camera_id,
                     detection_confidence, ocr_confidence,
                     violation_datetime, notes,
-                    evidence_size, tracking_id, evidence_status,
+                    evidence_size, tracking_id, review_reason, head_blur_warning, evidence_status,
                     retention_until, is_preserved, is_under_review
                 ) VALUES (
                     :code, :plate,
-                    :lto_owner, :lto_status, :lto_documents, :lto_unpaid,
                     :type, :rider_img, :plate_img,
                     :location, :cam_id, :det_conf, :ocr_conf, :datetime, :notes,
-                    :evidence_size, :tracking_id, 'active',
+                    :evidence_size, :tracking_id, :review_reason, :head_blur_warning, 'active',
                     :retention_until, :is_preserved, FALSE
                 )
             """)
@@ -153,13 +148,7 @@ class DatabaseManager:
             with get_db_session() as session:
                 result = session.execute(query, {
                     'code': violation_code,
-                    'plate': plate_number,
-                    'lto_owner': lto_data.get('owner_name') if lto_data else None,
-                    'lto_status': lto_status,
-                    'lto_documents': (
-                        lto_data.get('document_status') if lto_data else None),
-                    'lto_unpaid': bool(
-                        lto_data and lto_data.get('total_unpaid_fines', 0) > 0),
+                    'plate': violation_data.get('plate_suggestion') or violation_data.get('plate_number'),
                     'type': violation_data['violation_type'],
                     'rider_img': violation_data.get('rider_image_path'),
                     'plate_img': violation_data.get('plate_image_path'),
@@ -171,6 +160,8 @@ class DatabaseManager:
                     'notes': violation_data.get('notes'),
                     'evidence_size': violation_data.get('evidence_size'),
                     'tracking_id': violation_data.get('tracking_id'),
+                    'review_reason': violation_data.get('review_reason'),
+                    'head_blur_warning': bool(violation_data.get('head_blur_warning')),
                     'retention_until': retention_until,
                     'is_preserved': bool(
                         EVIDENCE_STORAGE_CONFIG.get(
@@ -178,64 +169,86 @@ class DatabaseManager:
                 })
                 
                 violation_id = result.lastrowid
+                for slot, view in enumerate(violation_data.get('rider_views', ()), 1):
+                    # The lead JPEG already lives in managed evidence storage.
+                    session.execute(text("""INSERT INTO rider_review_photos
+                        (violation_id, slot, captured_at, blur_warning, sha256, photo, context_only)
+                        VALUES (:id, :slot, :captured, :blur, :digest, :photo, :context_only)"""),
+                        dict(id=violation_id, slot=slot, captured=view.timestamp, blur=view.blur_warning,
+                             digest=sha256(view.jpeg).hexdigest(), photo=None if slot == 1 else view.jpeg,
+                             context_only=view.context_only))
                 logger.info(f"Violation inserted: {violation_code} (ID: {violation_id})")
                 
-                # Update camera violation count
-                self.update_camera_stats(violation_data['camera_id'])
+                # Keep totals in the same transaction as the row and every review slot.
+                session.execute(text("""UPDATE cameras SET last_frame_time=:time,
+                    total_violations=COALESCE(total_violations,0)+1 WHERE camera_id=:camera"""),
+                    dict(time=datetime.now(), camera=violation_data['camera_id']))
                 
                 return violation_id
+        except IntegrityError:
+            # A lost acknowledgment may cause the same prepared event to be retried.
+            with engine.connect() as conn:
+                existing = conn.execute(text("""SELECT id FROM violations WHERE violation_code=:code
+                    AND tracking_id=:track AND camera_id=:camera AND rider_image_path=:photo"""),
+                    dict(code=violation_code, track=violation_data.get('tracking_id'),
+                         camera=violation_data['camera_id'], photo=violation_data.get('rider_image_path'))).scalar()
+            if existing and violation_data.get('rider_views'):
+                self.review_committed(violation_data)
+            if not existing:
+                logger.exception('Could not insert violation %s', violation_code)
+            return existing
         except Exception as e:
             logger.error(f"Error inserting violation: {e}")
             return None
     
-    def _lookup_owner(self, plate_number):
-        lto_data = None
-        lto_status = 'not_checked'
-        if plate_number:
-            normalized_plate = ''.join(
-                char for char in str(plate_number).upper()
-                if char.isalnum())
-            try:
-                if not execute_query(
-                    "SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() "
-                    "AND table_name='lto_owner_lookup'", fetch_mode='one'):
-                    return {}, 'not_checked'
-                lto_data = execute_query(
-                    """
-                    SELECT owner_name, document_status, total_unpaid_fines
-                    FROM lto_owner_lookup
-                    WHERE REPLACE(REPLACE(UPPER(plate_number), '-', ''), ' ', '') = :plate
-                    LIMIT 1
-                    """,
-                    {'plate': normalized_plate},
-                    fetch_mode='one')
-                lto_status = 'found' if lto_data else 'not_found'
-            except Exception as lookup_error:
-                # A violation must still be preserved if the optional mock
-                # LTO database is unavailable.
-                logger.warning(
-                    'LTO lookup unavailable for plate %s: %s',
-                    plate_number, lookup_error)
-        return lto_data or {}, lto_status
+    def review_committed(self, row):
+        """A lost acknowledgement must never recreate archived or expired evidence."""
+        with engine.connect() as conn:
+            existing = conn.execute(text("""SELECT v.camera_id, v.tracking_id, r.sha256
+                FROM violations v LEFT JOIN rider_review_photos r ON v.id=r.violation_id AND r.slot=1
+                WHERE v.violation_code=:code"""), dict(code=row['violation_code'])).first()
+        if existing is None:
+            return False
+        if (existing.camera_id != row['camera_id'] or existing.tracking_id != row['tracking_id']
+                or (existing.sha256 and existing.sha256 != sha256(row['rider_views'][0].jpeg).hexdigest())):
+            raise RuntimeError('Conflicting review identifier. Inspect the pending job.')
+        return True
+
+    def confirm_plate(self, violation_id, number, officer, previous):
+        """Only an explicit confirmation may write an official plate number."""
+        # Compare the last confirmed value so a stale form cannot undo another
+        # officer's correction. A changed plate requires a new photo approval.
+        return execute_query(
+            """UPDATE violations SET status=CASE
+                       WHEN status='verified' AND plate_number<>:number THEN 'pending'
+                       ELSE status END,
+                   plate_number=:number, plate_confirmed_at=CURRENT_TIMESTAMP,
+                   plate_confirmed_by=:officer, lto_owner_name=NULL,
+                   lto_lookup_status='not_checked', lto_document_status=NULL,
+                   lto_has_unpaid_fines=FALSE
+               WHERE id=:id AND status NOT IN ('issued', 'dismissed')
+               AND (plate_number=:previous OR (plate_number IS NULL AND :previous IS NULL))
+               AND NOT EXISTS (SELECT 1 FROM citation_photos WHERE violation_id=:id)""",
+            dict(id=violation_id, number=number, officer=officer, previous=previous), 'none') == 1
 
     def attach_plate(self, violation_id, number, confidence, path, size):
         """A delayed result must never overwrite a reviewer's changes."""
-        owner, status = self._lookup_owner(number)
         return execute_query(
-            """UPDATE violations SET plate_number=:number, ocr_confidence=:confidence,
-               plate_image_path=:path, evidence_size=COALESCE(evidence_size, 0)+:size,
-               lto_owner_name=:owner, lto_lookup_status=:lookup,
-               lto_document_status=:docs, lto_has_unpaid_fines=:unpaid
+            """UPDATE violations SET plate_suggestion=:number, ocr_confidence=:confidence,
+               plate_image_path=:path, evidence_size=COALESCE(evidence_size, 0)+:size
                WHERE id=:id AND status='pending' AND evidence_status='active'
-               AND plate_number IS NULL AND plate_image_path IS NULL""",
+               AND plate_number IS NULL AND plate_suggestion IS NULL AND plate_image_path IS NULL""",
             {'id': violation_id, 'number': number, 'confidence': confidence,
-             'path': path, 'size': size, 'owner': owner.get('owner_name'),
-             'lookup': status, 'docs': owner.get('document_status'),
-             'unpaid': bool(owner.get('total_unpaid_fines', 0) > 0)}, 'none') == 1
+             'path': path, 'size': size}, 'none') == 1
+
+    def references_plate(self, path):
+        # A transient disconnect can make the first UPDATE succeed and its retry match zero rows.
+        return bool(execute_query('SELECT id FROM violations WHERE plate_image_path=:path LIMIT 1',
+                                  {'path': path}, 'one'))
 
     def get_violations(self, filters=None, limit=20, offset=0):
         """
-        Retrieve violations with optional filters
+        Retrieve active violations unless an explicit status is requested.
         
         Args:
             filters: dict with optional keys:
@@ -252,14 +265,16 @@ class DatabaseManager:
             list: Violation records
         """
         try:
-            query = "SELECT * FROM violations WHERE 1=1"
+            query = """SELECT v.*, EXISTS(SELECT 1 FROM citation_photos p WHERE p.violation_id=v.id)
+                       AS has_citation_photo FROM violations v WHERE """
             params = {}
-            
+            if filters and filters.get('status'):
+                query += "status = :status"
+                params['status'] = filters['status']
+            else:
+                query += ACTIVE_VIOLATIONS
+
             if filters:
-                if 'status' in filters:
-                    query += " AND status = :status"
-                    params['status'] = filters['status']
-                
                 if 'plate_number' in filters:
                     query += " AND plate_number LIKE :plate"
                     params['plate'] = f"%{filters['plate_number']}%"
@@ -280,7 +295,7 @@ class DatabaseManager:
                     query += " AND violation_type = :vtype"
                     params['vtype'] = filters['violation_type']
             
-            query += " ORDER BY violation_datetime DESC LIMIT :limit OFFSET :offset"
+            query += " ORDER BY violation_datetime DESC, id DESC LIMIT :limit OFFSET :offset"
             params['limit'] = limit
             params['offset'] = offset
             
@@ -288,73 +303,45 @@ class DatabaseManager:
             return results if results else []
         except Exception as e:
             logger.error(f"Error fetching violations: {e}")
-            return []
+            raise
     
     def get_violation_by_id(self, violation_id):
         """Get single violation by ID (uses connection pooling)"""
         try:
-            query = "SELECT * FROM violations WHERE id = :id"
+            query = """SELECT v.*, EXISTS(SELECT 1 FROM citation_photos p WHERE p.violation_id=v.id)
+                       AS has_citation_photo FROM violations v WHERE v.id = :id"""
             result = execute_query(query, {'id': violation_id}, fetch_mode='one')
+            if result:
+                result['rider_views'] = execute_query("""SELECT r.slot, r.captured_at, r.blur_warning, r.context_only,
+                    EXISTS(SELECT 1 FROM citation_photos p WHERE p.violation_id=r.violation_id
+                           AND p.sha256=r.sha256) AS approved
+                    FROM rider_review_photos r WHERE r.violation_id=:id ORDER BY r.slot""", {'id': violation_id})
             return result
         except Exception as e:
             logger.error(f"Error fetching violation {violation_id}: {e}")
             return None
     
-    def update_violation_status(self, violation_id, status, notes=None):
-        """
-        Update violation status (uses connection pooling)
-        
-        Args:
-            violation_id: int
-            status: 'pending', 'verified', 'dismissed', 'issued'
-            notes: Optional notes
-        
-        Returns:
-            bool: Success status
-        """
-        try:
-            if notes:
-                query = "UPDATE violations SET status = :status, notes = :notes WHERE id = :id"
-                execute_query(query, {'status': status, 'notes': notes, 'id': violation_id}, fetch_mode='none')
-            else:
-                query = "UPDATE violations SET status = :status WHERE id = :id"
-                execute_query(query, {'status': status, 'id': violation_id}, fetch_mode='none')
-            
-            logger.info(f"Violation {violation_id} status updated to {status}")
+    def update_violation(self, violation_id, *, previous_status, admin_user, status=None, notes=None):
+        """Save notes or a review decision and its archive history together."""
+        if status not in (None, 'pending', 'dismissed'):
+            raise ValueError('Verification and issuance require photo approval.')
+        with engine.begin() as conn:
+            result = conn.execute(text("""
+                UPDATE violations
+                SET status=COALESCE(:status, status), notes=COALESCE(:notes, notes)
+                WHERE id=:id AND (status=:previous OR (status IS NULL AND :previous IS NULL))
+            """), dict(id=violation_id, previous=previous_status, status=status, notes=notes))
+            if result.rowcount != 1:
+                return False
+
+            if status and status != previous_status and 'dismissed' in (previous_status, status):
+                action = 'violation_dismissed' if status == 'dismissed' else 'violation_restored'
+                conn.execute(text("""
+                    INSERT INTO audit_logs (admin_user, action, target_type, target_id, details)
+                    VALUES (:admin, :action, 'violation', :id, :details)
+                """), dict(admin=admin_user, action=action, id=violation_id,
+                           details=json.dumps({'from': previous_status, 'to': status})))
             return True
-        except Exception as e:
-            logger.error(f"Error updating violation status: {e}")
-            return False
-
-    def update_violation(self, violation_id, status=None, notes=None,
-                         plate_number=None, update_plate=False):
-        """Update editable violation fields in a single query."""
-        try:
-            assignments = []
-            params = {'id': violation_id}
-
-            if status is not None:
-                assignments.append('status = :status')
-                params['status'] = status
-            if notes is not None:
-                assignments.append('notes = :notes')
-                params['notes'] = notes
-            if update_plate:
-                assignments.append('plate_number = :plate_number')
-                params['plate_number'] = plate_number
-
-            if not assignments:
-                return True
-
-            execute_query(
-                f"UPDATE violations SET {', '.join(assignments)} WHERE id = :id",
-                params,
-                fetch_mode='none')
-            logger.info("Violation %s details updated", violation_id)
-            return True
-        except Exception as e:
-            logger.error(f"Error updating violation: {e}")
-            return False
     
     @retry_on_db_error(max_retries=2, base_delay=0.3)
     def check_recent_violation(self, plate_number, time_window=60):
@@ -386,39 +373,26 @@ class DatabaseManager:
     # ============================================
     
     def get_statistics(self, date_from=None, date_to=None):
-        """
-        Get violation statistics for a date range (uses connection pooling)
-        
-        Returns:
-            dict: Statistics data
-        """
-        try:
-            stats = {}
-            
-            # Total violations
-            query = "SELECT COUNT(*) as total FROM violations"
-            result = execute_query(query, {}, fetch_mode='one')
-            stats['total_violations'] = result['total'] if result else 0
-            
-            # By type
-            query = "SELECT violation_type, COUNT(*) as count FROM violations GROUP BY violation_type"
-            results = execute_query(query, {}, fetch_mode='all')
-            stats['by_type'] = {row['violation_type']: row['count'] for row in results} if results else {}
-            
-            # By status
-            query = "SELECT status, COUNT(*) as count FROM violations GROUP BY status"
-            results = execute_query(query, {}, fetch_mode='all')
-            stats['by_status'] = {row['status']: row['count'] for row in results} if results else {}
-            
-            # By location
-            query = "SELECT camera_location, COUNT(*) as count FROM violations GROUP BY camera_location ORDER BY count DESC"
-            results = execute_query(query, {}, fetch_mode='all')
-            stats['by_location'] = results if results else []
-            
-            return stats
-        except Exception as e:
-            logger.error(f"Error fetching statistics: {e}")
-            return {}
+        """Count live violations within the inclusive local date bounds."""
+        predicates, bounds = [ACTIVE_VIOLATIONS], {}
+        if date_from is not None:
+            predicates.append('violation_datetime >= :date_from')
+            bounds['date_from'] = date_from
+        if date_to is not None:
+            predicates.append('violation_datetime <= :date_to')
+            bounds['date_to'] = date_to
+        source = ' FROM violations WHERE ' + ' AND '.join(predicates)
+
+        total = execute_query('SELECT COUNT(*) AS total' + source, bounds, fetch_mode='one')
+        stats = {'total_violations': total['total']}
+        for column, key in [('violation_type', 'by_type'), ('status', 'by_status')]:
+            rows = execute_query(f'SELECT {column}, COUNT(*) AS count{source} GROUP BY {column}',
+                                 bounds, fetch_mode='all')
+            stats[key] = {row[column]: row['count'] for row in rows}
+        stats['by_location'] = execute_query(
+            'SELECT camera_location, COUNT(*) AS count' + source +
+            ' GROUP BY camera_location ORDER BY count DESC, camera_location', bounds, fetch_mode='all')
+        return stats
     
     # ============================================
     # Camera Operations

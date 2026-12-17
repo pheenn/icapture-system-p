@@ -15,9 +15,11 @@ let latestViolationId = null;
 let unseenViolationCount = 0;
 let alertsRequestInFlight = false;
 let markFetchedViolationsAsViewed = false;
-const VIOLATIONS_VIEWED_STORAGE_KEY = 'icapture.lastViewedViolationId';
-let lastViewedViolationId = getStoredLastViewedViolationId();
-let notificationsEnabled = true;
+let viewedStorageKey = null;
+let latestViolationCode = null;
+let lastViewedViolationId = 0;
+
+
 
 // ========== NOTIFICATION SYSTEM ==========
 function playAlertSound() {
@@ -42,18 +44,18 @@ function playAlertSound() {
 
 function showViolationNotification(count = 1) {
     // Visual toast notification
-    showToast(`🚨 New Violation Detected!`, 'alert');
+    showToast('Rider photo awaiting review', 'alert');
 
     // Play sound
-    if (notificationsEnabled) {
+    if (localStorage.getItem('icapture.sound') === 'on') {
         playAlertSound();
     }
 
     // Browser notification (if permitted)
     if ('Notification' in window && Notification.permission === 'granted') {
         new Notification('iCapture Alert', {
-            body: `${count} new helmet violation detected!`,
-            icon: '/favicon.ico',
+            body: `${count} helmet ${count === 1 ? 'check needs' : 'checks need'} review.`,
+            icon: '/img/camera-mark.webp',
             tag: 'violation-alert'
         });
     }
@@ -74,14 +76,25 @@ function updateViolationNavBadge(count) {
     badge.hidden = unseenViolationCount === 0;
 }
 
-function getStoredLastViewedViolationId() {
+async function loadViewedState(account) {
+    viewedStorageKey = account.reader_scope ? 'icapture.lastViewedViolationId.' + account.reader_scope : null;
+    lastViewedViolationId = 0;
+    latestViolationId = null;
+    latestViolationCode = null;
+    if (!viewedStorageKey) return;
+    const scope = viewedStorageKey;
     try {
-        const value = Number.parseInt(localStorage.getItem(VIOLATIONS_VIEWED_STORAGE_KEY), 10);
-        return Number.isFinite(value) && value > 0 ? value : 0;
-    } catch (error) {
-        return 0;
-    }
+        const saved = JSON.parse(localStorage.getItem(viewedStorageKey) || 'null');
+        if (!Number.isSafeInteger(saved?.id) || saved.id <= 0 || !saved.code) return;
+        // A restore may reuse a numeric ID for a different incident.
+        const response = await window.iCaptureAuth.fetch(API_BASE + '/violations/' + saved.id, {cache:'no-store'});
+        if (response.ok && (await response.json()).data?.violation_code === saved.code && scope === viewedStorageKey) {
+            lastViewedViolationId = saved.id;
+        }
+    } catch (_) { /* A missing watermark must not hide alerts. */ }
 }
+let viewedReady = window.iCaptureAuth.ready.then(loadViewedState).catch(() => {});
+window.addEventListener('icapture-account', event => { viewedReady = loadViewedState(event.detail); });
 
 function markViolationsViewed(viewedThroughId = latestViolationId) {
     updateViolationNavBadge(0);
@@ -92,72 +105,99 @@ function markViolationsViewed(viewedThroughId = latestViolationId) {
     }
     lastViewedViolationId = Math.max(lastViewedViolationId, viewedThroughId);
     try {
-        localStorage.setItem(
-            VIOLATIONS_VIEWED_STORAGE_KEY, String(lastViewedViolationId));
+        if (viewedStorageKey && latestViolationCode && lastViewedViolationId === viewedThroughId) {
+            localStorage.setItem(viewedStorageKey, JSON.stringify({id:viewedThroughId, code:latestViolationCode}));
+        }
     } catch (error) {
         // The current page session still behaves correctly if storage is blocked.
     }
 }
 
-// Request notification permission on load
-function requestNotificationPermission() {
-    if ('Notification' in window && Notification.permission === 'default') {
-        Notification.requestPermission();
-    }
-}
-
 // ========== PAGE NAVIGATION ==========
 function initPageNavigation() {
-    const navLinks = document.querySelectorAll('.nav-link');
-    const pages = document.querySelectorAll('.page-content');
-    const pageTitle = document.querySelector('.page-title');
-
-    navLinks.forEach(link => {
-        link.addEventListener('click', (e) => {
-            e.preventDefault();
-            const targetPage = link.getAttribute('data-page');
-
-            if (targetPage === 'violations') {
-                markViolationsViewed();
+    const descriptions = {
+        dashboard: ['Monitoring overview','Camera activity and helmet alerts across your monitoring sites.'],
+        cameras: ['Cameras','Register roadside cameras and check their connections.'],
+        footage: ['Footage tests','Run a recording through live helmet checks. Test alerts stay separate from traffic records.'],
+        violations: ['Violations','Review rider evidence and update incident records.'],
+        reports: ['Reports','Explore recorded incidents for a selected period.'],
+        storage: ['Evidence storage','Manage disk capacity, retention policies, and evidence maintenance.'],
+        settings: ['Settings','Manage browser preferences and administrator access.']
+    };
+    const nav = document.getElementById('navigation');
+    const menu = document.getElementById('mobileMenuBtn');
+    const scrim = document.querySelector('.nav-scrim');
+    function closeNav(focus = false) {
+        nav.classList.remove('is-open');
+        menu.setAttribute('aria-expanded','false');
+        scrim.hidden = true;
+        if (focus) menu.focus();
+    }
+    menu.onclick = () => {
+        const opening = !nav.classList.contains('is-open');
+        nav.classList.toggle('is-open',opening);
+        menu.setAttribute('aria-expanded',String(opening));
+        scrim.hidden = !opening;
+        if (opening) nav.querySelector('[aria-current="page"]')?.focus();
+    };
+    scrim.onclick = () => closeNav(true);
+    nav.addEventListener('click', event => { if (event.target.closest('a')) closeNav(); });
+    document.addEventListener('keydown', event => {
+        if (!nav.classList.contains('is-open')) return;
+        if (event.key === 'Escape') closeNav(true);
+        if (event.key === 'Tab') {
+            const items = Array.from(nav.querySelectorAll('a[href], button'));
+            if (event.shiftKey && document.activeElement === items[0]) {
+                event.preventDefault(); items.at(-1).focus();
+            } else if (!event.shiftKey && document.activeElement === items.at(-1)) {
+                event.preventDefault(); items[0].focus();
             }
-
-            // Update active link
-            navLinks.forEach(l => l.classList.remove('active'));
-            link.classList.add('active');
-
-            // Show target page
-            pages.forEach(p => p.classList.remove('active'));
-            const page = document.getElementById(`${targetPage}-page`);
-            if (page) {
-                page.classList.add('active');
-
-                // Update page title
-                const pageNames = {
-                    'dashboard': 'Dashboard',
-                    'cameras': 'Cameras',
-                    'violations': 'Violations',
-                    'reports': 'Reports & Analytics',
-                    'storage': 'Evidence Storage Management',
-                    'settings': 'Settings'
-                };
-                pageTitle.textContent = pageNames[targetPage] || 'Dashboard';
-
-                // Load page-specific data
-                if (targetPage === 'dashboard') {
-                    fetchAlerts();
-                    loadDashboardCameras();
-                } else if (targetPage === 'violations') {
-                    fetchViolations();
-                } else if (targetPage === 'reports') {
-                    fetchReportsData();
-                } else if (targetPage === 'cameras') {
-                    loadCameras();
-                } else if (targetPage === 'storage' && window.loadStoragePageData) {
-                    window.loadStoragePageData();
-                }
-            }
-        });
+        }
     });
+    matchMedia('(min-width: 769px)').addEventListener('change', () => closeNav());
+    function showPage(focus = true) {
+        const key = location.hash.slice(1);
+        if (key === 'workspace-title') { document.getElementById('workspace-title').focus(); return; }
+        const page = Object.hasOwn(descriptions,key) ? key : 'dashboard';
+        const [title,description] = descriptions[page];
+        closeNav();
+        for (const link of nav.querySelectorAll('[data-page]')) {
+            link.classList.toggle('active',link.dataset.page === page);
+            if (link.dataset.page === page) {
+                link.setAttribute('aria-current','page');
+                document.getElementById('crumb').textContent = link.querySelector('span').textContent;
+            } else link.removeAttribute('aria-current');
+        }
+        for (const panel of document.querySelectorAll('.page-content')) {
+            panel.classList.toggle('active',panel.id === page+'-page');
+        }
+        const heading = document.getElementById('workspace-title');
+        heading.textContent = title;
+        document.title = title+' | iCapture';
+        document.getElementById('workspace-description').textContent = description;
+        document.getElementById('overviewActions').hidden = page !== 'dashboard';
+        if (focus) heading.focus({preventScroll:true});
+        window.scrollTo(0,0);
+        if (page !== 'footage') footageTests.leave();
+        if (page !== 'dashboard') {
+            const feeds = document.getElementById('dashboardCameraPairs');
+            dashboardObserver?.disconnect();
+            feeds.querySelectorAll('img.camera-stream').forEach(img=>img.removeAttribute('src'));
+            delete feeds.dataset.signature;
+        }
+        if (page === 'dashboard') { fetchAlerts(); loadDashboardCameras(); liveReplay.refresh(); }
+        else liveReplay.leave();
+        if (page === 'cameras') loadCameras();
+        if (page === 'footage') footageTests.refresh();
+        if (page === 'violations') { markViolationsViewed(); loadLocations(); fetchViolations(); }
+        if (page === 'reports') fetchReportsData();
+        if (page === 'storage') loadStoragePageData();
+    }
+    window.addEventListener('hashchange', () => showPage());
+    document.getElementById('overviewAdd').onclick = () => setTimeout(() => {
+        resetCameraForm(); document.getElementById('cameraPairName').focus();
+    },0);
+    showPage(false);
 }
 
 // ========== DATE/TIME ==========
@@ -176,15 +216,24 @@ function updateDateTime() {
     }
 }
 
-function enableNotifications() {
-    requestNotificationPermission();
-    const bell = document.getElementById('notificationBell');
-    if (bell) {
-        bell.classList.add('is-active');
-        bell.setAttribute('aria-label', 'Notifications enabled');
-        bell.title = 'Notifications enabled';
-    }
-    showToast('Notifications enabled');
+function refreshNotificationControl() {
+    const permission = 'Notification' in window ? Notification.permission : 'unavailable';
+    const states = {default: 'Permission not requested', granted: 'Enabled',
+        denied: 'Blocked in browser settings', unavailable: 'Unavailable in this browser'};
+    document.getElementById('notificationState').textContent = states[permission];
+    document.getElementById('notificationBell').hidden = permission !== 'default';
+}
+
+async function enableNotifications() {
+    try {
+        await Notification.requestPermission();
+        refreshNotificationControl();
+    } catch { document.getElementById('notificationState').textContent = 'Browser permission is unavailable'; }
+}
+
+function violationName(type) {
+    return {no_helmet:'No helmet', improper_helmet:'Improper helmet', nutshell_helmet:'Nutshell helmet'}[type] ||
+        String(type || 'Unknown').replaceAll('_',' ');
 }
 
 // ========== DASHBOARD - ALERTS TABLE ==========
@@ -192,14 +241,19 @@ async function fetchAlerts() {
     if (alertsRequestInFlight) return;
     alertsRequestInFlight = true;
     try {
+        await viewedReady;
         const response = await fetch(`${API_BASE}/violations?limit=5&status=pending`);
         const result = await response.json();
 
+        if (!response.ok || !result.success) throw new Error('Unable to load recent alerts');
         if (result.success) {
             const ids = result.data
                 .map(violation => Number(violation.id))
                 .filter(Number.isFinite);
             const newestId = ids.length ? Math.max(...ids) : 0;
+            if (newestId >= (latestViolationId || 0)) {
+                latestViolationCode = result.data.find(v => Number(v.id) === newestId)?.violation_code;
+            }
             const dataString = JSON.stringify(result.data);
             const violationsPageActive = document.getElementById(
                 'violations-page')?.classList.contains('active');
@@ -218,7 +272,7 @@ async function fetchAlerts() {
                     updateViolationNavBadge(unseenViolationCount + newCount);
                     showViolationNotification(newCount);
                 }
-                if (violationsPageActive) {
+                if (violationsPageActive && (!currentFilters.status || currentFilters.status === 'pending')) {
                     currentPage = 1;
                     await fetchViolations();
                 }
@@ -235,7 +289,8 @@ async function fetchAlerts() {
             }
         }
     } catch (error) {
-        console.error('Error fetching alerts:', error);
+        lastAlertsData = null;
+        document.getElementById('alertsTableBody').innerHTML = '<tr><td colspan="4" class="empty-line">Could not load alerts. <button class="text-button" onclick="fetchAlerts()">Retry</button></td></tr>';
     } finally {
         alertsRequestInFlight = false;
     }
@@ -246,45 +301,78 @@ function displayAlerts(alerts) {
     if (!tbody) return;
 
     if (alerts.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="4" class="no-data">No active alerts</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="4" class="empty-line">No pending alerts. New incidents will appear here.</td></tr>';
         return;
     }
 
     tbody.innerHTML = alerts.map(alert => `
         <tr>
             <td>${formatDateTime(alert.violation_datetime)}</td>
-            <td><strong>${alert.plate_number || 'Manual verification required'}</strong></td>
-            <td><span class="badge badge-no-helmet">No Helmet</span></td>
-            <td>${alert.camera_id}</td>
+            <td><strong>${escapeHtml(alert.plate_number || 'Awaiting verification')}</strong></td>
+            <td><span class="badge badge-no-helmet">${escapeHtml(violationName(alert.violation_type))}</span>
+                ${alert.review_reason ? escapeHtml(alert.review_reason) : ''}</td>
+            <td>${escapeHtml(alert.camera_id)}</td>
         </tr>
     `).join('');
 }
 
 // ========== VIOLATIONS PAGE ==========
+let queryVersion = 0;
+async function loadLocations() {
+    const select = document.getElementById('locationFilter');
+    try {
+        const response = await window.iCaptureAuth.fetch('/api/violations/locations');
+        const result = await response.json();
+        if (!response.ok) throw new Error();
+        select.replaceChildren(new Option('All locations',''));
+        result.data.forEach(name => select.add(new Option(name,name)));
+        if (currentFilters.location && !result.data.includes(currentFilters.location)) select.add(new Option(currentFilters.location,currentFilters.location));
+        select.value = currentFilters.location;
+    } catch { showToast('Location options could not be loaded.', 'error'); }
+}
 async function fetchViolations() {
+    const version = ++queryVersion;
+    const grid = document.getElementById('violationsGrid');
+    grid.setAttribute('aria-busy', 'true');
     try {
         const params = new URLSearchParams({
-            limit: itemsPerPage,
+            limit: itemsPerPage + 1,
             offset: (currentPage - 1) * itemsPerPage
         });
 
+        if (currentFilters.dateRange) {
+            const period = selectedPeriod(currentFilters.dateRange);
+            params.set('date_from',period.start);
+            params.set('date_to',period.end);
+        }
         if (currentFilters.status) params.append('status', currentFilters.status);
         if (currentFilters.search) params.append('plate_number', currentFilters.search);
         if (currentFilters.location) params.append('location', currentFilters.location);
 
-        const response = await fetch(`${API_BASE}/violations?${params}`);
+        const response = await window.iCaptureAuth.fetch(`${API_BASE}/violations/?${params}`, {
+            signal: AbortSignal.timeout(12000)
+        });
         const result = await response.json();
 
-        if (result.success) {
-            const dataString = JSON.stringify(result.data);
-            if (dataString !== lastViolationsData) {
-                lastViolationsData = dataString;
-                displayViolationsGrid(result.data);
-            }
-            updatePageInfo(result.count);
+        if (version !== queryVersion) return;
+        if (!response.ok || !result.success) throw new Error();
+        // Dismissing or restoring the last item on a page can empty that page.
+        if (!result.data.length && currentPage > 1) {
+            currentPage--;
+            return fetchViolations();
         }
+        const dataString = JSON.stringify(result.data);
+        if (dataString !== lastViolationsData) {
+            lastViolationsData = dataString;
+            displayViolationsGrid(result.data.slice(0,itemsPerPage));
+        }
+        updatePageInfo(result.count);
     } catch (error) {
-        console.error('Error fetching violations:', error);
+        if (version !== queryVersion) return;
+        lastViolationsData = null;
+        grid.innerHTML = '<div class="empty-line" role="alert">Unable to load incidents. <button class="text-button" onclick="fetchViolations()">Retry</button></div>';
+    } finally {
+        if (version === queryVersion) grid.removeAttribute('aria-busy');
     }
 }
 
@@ -293,31 +381,52 @@ function displayViolationsGrid(violations) {
     if (!grid) return;
 
     if (violations.length === 0) {
-        grid.innerHTML = '<div class="no-data" style="grid-column: 1/-1; padding: 3rem; text-align: center;">No violations found</div>';
+        const archived = currentFilters.status === 'dismissed';
+        const message = archived ? 'No dismissed citations found.'
+            : currentFilters.status ? 'No matching violations found.' : 'No active records found.';
+        grid.innerHTML = `<div class="no-data">
+            <p role="status">${message}</p>
+            <button class="text-button" type="button">
+                ${currentFilters.status ? 'View active records' : 'View dismissed citations'}
+            </button>
+        </div>`;
+        grid.querySelector('button').onclick = () => {
+            const filter = document.getElementById('statusFilter');
+            filter.value = currentFilters.status ? '' : 'dismissed';
+            filter.dispatchEvent(new Event('change'));
+            filter.focus();
+        };
         return;
     }
 
     grid.innerHTML = violations.map(v => `
         <div class="violation-card">
             <div class="violation-thumbnail">
-                ${v.rider_image_path
+                ${v.has_citation_photo || v.rider_image_path
             ? `<img src="${getEvidenceImageUrl(v.id, 'rider')}" alt="Rider" class="thumbnail-img">`
-            : '<div class="thumbnail-placeholder">📷</div>'
+            : '<div class="thumbnail-placeholder">No rider image</div>'
         }
             </div>
             
             <div class="violation-info">
                 <div class="violation-time">${formatDateTime(v.violation_datetime)}</div>
-                <div class="violation-location">${v.camera_location}</div>
+                <div class="violation-location">${escapeHtml(v.camera_location)}</div>
             </div>
             
             <div class="violation-plate">
-                ${v.plate_number || '<span style="color: var(--warning)">Manual verification required</span>'}
+                ${escapeHtml(v.plate_number) || (v.status === 'dismissed'
+                    ? '<span class="subtle">No confirmed plate</span>'
+                    : '<span style="color: var(--warning)">Manual verification required</span>')}
             </div>
             
             <span class="badge badge-${v.status}">${v.status.toUpperCase()}</span>
             
-            <button class="btn-view" onclick="viewViolation(${v.id})">View Details</button>
+            <div class="violation-actions">
+                <button type="button" class="btn-view" onclick="viewViolation(${v.id})">View Details</button>
+                ${v.status === 'dismissed' ? `
+                    <button type="button" class="button primary" data-restore="${v.id}"
+                        aria-label="Restore citation ${v.id} to Pending Review">Restore</button>` : ''}
+            </div>
         </div>
     `).join('');
 }
@@ -328,27 +437,9 @@ async function viewViolation(id) {
         const response = await fetch(`${API_BASE}/violations/${id}`);
         const result = await response.json();
 
-        if (result.success) {
-            // Also fetch LTO data if plate number exists
-            let ltoData = null;
-            let ltoLookupError = false;
-            if (result.data.plate_number) {
-                try {
-                    const ltoResponse = await fetch(`${API_BASE}/lto/lookup/${result.data.plate_number}`);
-                    const ltoResult = await ltoResponse.json();
-                    if (ltoResult.success && ltoResult.found) {
-                        ltoData = ltoResult.data;
-                    } else if (!ltoResponse.ok || !ltoResult.success) {
-                        ltoLookupError = true;
-                    }
-                } catch (ltoError) {
-                    console.log('LTO lookup unavailable:', ltoError);
-                    ltoLookupError = true;
-                }
-            }
-
-            showViolationModal(result.data, ltoData, ltoLookupError);
-        }
+        if (!response.ok || !result.success) throw new Error(result.error || 'Could not load incident details.');
+        // Opening a record never requests owner data.
+        showViolationModal(result.data);
     } catch (error) {
         console.error('Error fetching violation:', error);
         showToast('Failed to load violation details');
@@ -359,108 +450,180 @@ function getEvidenceImageUrl(violationId, imageType) {
     return `${API_BASE}/evidence/${encodeURIComponent(violationId)}/${encodeURIComponent(imageType)}`;
 }
 
-function getCameraPreviewUrl(cameraId, reconnect = false) {
-    const base = `${API_BASE}/cameras/${encodeURIComponent(cameraId)}/preview`;
-    return reconnect ? `${base}?reconnect=${Date.now()}` : base;
-}
-
-function assignDashboardCameraStream(stream, camera, forceReconnect = false) {
-    const cameraChanged = stream.dataset.cameraId !== camera.camera_id;
-    const cameOnline = stream.dataset.online !== 'true' && Boolean(camera.online);
-    const shouldReconnect = forceReconnect || cameOnline || stream.dataset.failed === 'true';
-
-    if (stream.dataset.retryHandlerInstalled !== 'true') {
-        stream.dataset.retryHandlerInstalled = 'true';
-        stream.addEventListener('load', () => {
-            delete stream.dataset.failed;
-            stream.classList.remove('camera-stream-error');
-        });
-        stream.addEventListener('error', () => {
-            stream.dataset.failed = 'true';
-            stream.classList.add('camera-stream-error');
-            const failedCameraId = stream.dataset.cameraId;
-            window.setTimeout(() => {
-                if (stream.dataset.cameraId === failedCameraId && stream.isConnected) {
-                    stream.src = getCameraPreviewUrl(failedCameraId, true);
-                }
-            }, 2000);
-        });
-    }
-
-    if (cameraChanged || shouldReconnect || !stream.getAttribute('src')) {
-        stream.dataset.cameraId = camera.camera_id;
-        delete stream.dataset.failed;
-        stream.src = getCameraPreviewUrl(camera.camera_id, !cameraChanged || forceReconnect);
-    }
-    stream.dataset.online = camera.online ? 'true' : 'false';
-}
-
+let healthPending = false;
 async function loadDetectionState() {
+    if (healthPending) return;
+    healthPending = true;
     const element = document.getElementById('detectionState');
-    if (!element) return;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
     try {
-        const response = await fetch(API_BASE + '/health', {cache: 'no-store'});
-        const {detection} = await response.json();
-        const reasons = Object.entries(detection.feeds).map(([id, feed]) =>
-            id + ' · ' + (feed.fresh ? feed.fps + ' FPS · ' + feed.reason : 'No recent frames'));
+        const response = await window.iCaptureAuth.fetch('/api/health',{cache:'no-store',signal:controller.signal});
+        if (!response.ok) throw new Error();
+        const {detection, camera, models, warnings = []} = await response.json();
+        if (!document.getElementById('dashboard-page').classList.contains('active')) return;
+        document.getElementById('modelState').textContent = detection.state === 'warming_up'
+            ? 'Warming up' : detection.models_ready ? 'Ready' : 'Unavailable';
+        document.getElementById('modelNote').textContent = detection.models_ready
+            ? 'Helmet '+(models?.helmet || 'unavailable')+' · Motorcycle '+(models?.motorcycle || 'unavailable')
+                + (models?.plate ? ' · Plate YOLO '+models.plate+' · Tesseract '+models.tesseract : '')
+            : 'Check the detector configuration';
         element.dataset.ready = String(detection.ready);
-        element.textContent = [detection.message, ...reasons].join('   /   ');
+        const lines = [detection.message, ...warnings];
+        const cards = new Map(Array.from(document.querySelectorAll('#dashboardCameraPairs .camera-card'),
+                                         card => [card.dataset.cameraId, card]));
+        for (const [id, row] of Object.entries(camera?.cameras || {})) {
+            const feed = detection.feeds?.[id];
+            const card = cards.get(id);
+            const name = card?.querySelector('h3').textContent || id;
+            if (card) updateCameraCard(card, {camera_id:id, camera_name:name, ...row});
+            const parts = [name+' '+(row.state || (row.online ? 'online' : 'offline'))];
+            if (row.online) {
+                const distinct = row.preview_source_fps ?? row.preview_fps;
+                parts.push('capture '+row.capture_fps+' fps', 'preview '+distinct+' fps');
+                if (row.preview_width) parts.push(row.preview_width+'×'+row.preview_height);
+                if (row.state === 'stalled') parts.push('last frame '+row.frame_age_seconds+' s ago');
+                if (row.ai_state) parts.push('AI '+row.ai_state.replaceAll('_', ' '));
+                if (feed?.completed_fps != null) parts.push(feed.completed_fps+' fps analyzed');
+                if (feed?.fresh && feed.reason === 'No motorcycle') parts.push('No motorcycle detected');
+                if (feed?.frame_age_p95_ms != null) parts.push('p95 frame age '+Math.round(feed.frame_age_p95_ms)+' ms');
+            }
+            lines.push(parts.join(' · '));
+        }
+        element.textContent = lines.join(' · ');
     } catch {
         element.dataset.ready = 'false';
-        element.textContent = 'Unable to check detection status';
+        document.getElementById('modelState').textContent = 'Unknown';
+        document.getElementById('modelNote').textContent = 'Status unavailable';
+        element.textContent = 'Unable to check monitoring status.';
+    } finally {
+        clearTimeout(timeout);
+        healthPending = false;
     }
+}
+
+async function loadPendingCount() {
+    try {
+        const response = await window.iCaptureAuth.fetch('/api/dashboard/stats');
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error();
+        document.getElementById('pendingCount').textContent = result.data.pending_count;
+    } catch { document.getElementById('pendingCount').textContent = '—'; }
+}
+
+function isReplayRegistration(camera) {
+    return !!camera && (camera.test_only === true ||
+        (['127.0.0.1','::1','localhost'].includes(camera.ip_address) &&
+         Number(camera.rtsp_port) === 8554 && /^\/?test\/?$/.test(camera.rtsp_path || '')));
 }
 
 async function loadDashboardCameras() {
     loadDetectionState();
+    loadPendingCount();
     const container = document.getElementById('dashboardCameraPairs');
     if (!container) return;
     try {
         const response = await fetch(`${API_BASE}/cameras/pairs`);
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.error || 'Unable to load cameras');
-        const pairs=(result.data || []).filter(pair => pair.main_camera && Boolean(Number(pair.main_camera.active_status)));
-        const signature=JSON.stringify(pairs.map(p => [p.pair_id,p.main_camera?.online,p.plate_camera?.online,p.main_camera?.camera_name,p.plate_camera?.camera_name]));
-        if (container.dataset.signature === signature) return;
+        if (!document.getElementById('dashboard-page').classList.contains('active')) return;
+        const pairs=(result.data || []).filter(pair =>
+            pair.main_camera && Number(pair.main_camera.active_status) && !isReplayRegistration(pair.main_camera))
+            .map(pair => isReplayRegistration(pair.plate_camera) ? {...pair, plate_camera:null} : pair);
+        const cameras = (result.data || []).flatMap(p=>[p.main_camera,p.plate_camera])
+            .filter(c => c && !isReplayRegistration(c));
+        document.getElementById('cameraCount').textContent = cameras.filter(c=>c.online).length;
+        document.getElementById('cameraNote').textContent = cameras.length ? cameras.length+' registered' : 'No cameras registered';
+        // Reconnect only the changed feed. Rebuilding every <img> here resets
+        // healthy multipart connections when a different camera goes offline.
+        const signature=JSON.stringify(pairs.map(p => [p.pair_id,p.pair_name,p.location,p.direction,p.main_camera?.camera_id,p.plate_camera?.camera_id,p.main_camera?.camera_name,p.plate_camera?.camera_name]));
+        if (container.dataset.signature === signature) {
+            const cards = container.querySelectorAll('.camera-card');
+            const sources = pairs.flatMap(p=>[p.main_camera,p.plate_camera]).filter(Boolean);
+            sources.forEach((camera, index) => updateCameraCard(cards[index], camera));
+            return;
+        }
         container.dataset.signature=signature;
-        container.innerHTML=pairs.length ? pairs.map(pair => `<section class="dashboard-camera-pair"><h3>${escapeHtml(pair.pair_name)} <small>${escapeHtml(pair.direction || '')} · ${escapeHtml(pair.location)}</small></h3><div class="camera-feeds-grid">${dashboardCameraCard(pair.main_camera,'MAIN / HELMET')}${dashboardCameraCard(pair.plate_camera,'PLATE / OCR')}</div></section>`).join('') : '<p class="no-data">Register an active main camera in Cameras to begin helmet checks.</p>';
+        container.innerHTML=pairs.length ? pairs.map(pair => `<section class="dashboard-camera-pair"><h3>${escapeHtml(pair.pair_name)} <small>${escapeHtml(pair.direction || '')} · ${escapeHtml(pair.location)}</small></h3><div class="camera-feeds-grid">${dashboardCameraCard(pair.main_camera,'MAIN / HELMET')}${dashboardCameraCard(pair.plate_camera,'PLATE / OCR')}</div></section>`).join('') : '<div class="no-feed"><div class="no-feed-text"><span class="camera-outline" aria-hidden="true"><svg class="icon"><use href="#ic-cameras"></use></svg></span><h3>No active camera feed</h3><p>Connect a roadside camera to see live footage here.</p><a class="text-link" href="#cameras">Camera registrations &rarr;</a></div><div class="feed-art" aria-hidden="true"></div></div>';
         observeDashboardStreams(container);
     } catch (error) {
         console.error('Could not load dashboard cameras:', error);
-        container.innerHTML='<p class="camera-error">Camera pairs could not be loaded.</p>';
+        delete container.dataset.signature;
+        dashboardObserver?.disconnect();
+        document.getElementById('cameraCount').textContent = '—';
+        document.getElementById('cameraNote').textContent = 'Connection status unavailable';
+        container.innerHTML='<p class="empty-line">Camera feeds could not be loaded. <button class="text-button" onclick="loadDashboardCameras()">Retry</button></p>';
+    }
+}
+
+function updateCameraCard(card, camera) {
+    const image = card.querySelector('img.camera-stream');
+    const changed = camera.generation != null && card.dataset.generation != null &&
+        String(camera.generation) !== card.dataset.generation;
+    if (camera.generation != null) card.dataset.generation = camera.generation;
+    if (Boolean(camera.online) !== Boolean(image) || image?.hidden || (changed && image)) {
+        if (image) {
+            dashboardObserver?.unobserve(image);
+            image.removeAttribute('src');
+        }
+        const template = document.createElement('template');
+        template.innerHTML = dashboardCameraCard(camera, card.querySelector('.camera-role').textContent);
+        const updated = template.content.firstElementChild;
+        card.replaceWith(updated);
+        card = updated;
+        if (camera.generation != null) card.dataset.generation = camera.generation;
+        observeDashboardStreams(card, false);
+    }
+    if (camera.online && camera.state) {
+        const badge = card.querySelector('.live-badge');
+        const stalled = camera.state === 'stalled';
+        badge.classList.toggle('online', !stalled);
+        badge.lastChild.textContent = stalled ? 'STALLED' : 'ONLINE';
     }
 }
 
 function dashboardCameraCard(camera, role) {
     if (!camera) return '';
     const online=Boolean(camera?.online);
-    return `<article class="camera-card"><div class="camera-card-header"><div><span class="camera-role">${role}</span><h3>${escapeHtml(camera.camera_name)}</h3></div><span class="live-badge ${online ? 'online' : ''}"><span class="live-dot" aria-hidden="true"></span>${online ? 'ONLINE' : 'OFFLINE'}</span></div><div class="camera-viewport">${online ? `<img alt="Live preview for ${escapeHtml(camera.camera_name)}" class="camera-stream" data-lazy-preview="${API_BASE}/cameras/${encodeURIComponent(camera.camera_id)}/preview">` : ''}<div class="camera-offline" ${online ? 'hidden' : ''}>Camera Offline</div></div></article>`;
+    return `<article class="camera-card" data-camera-id="${escapeHtml(camera.camera_id)}"><div class="camera-card-header"><div><span class="camera-role">${role}</span><h3>${escapeHtml(camera.camera_name)}</h3></div><span class="live-badge ${online ? 'online' : ''}"><span class="live-dot" aria-hidden="true"></span>${online ? 'ONLINE' : 'OFFLINE'}</span></div><div class="camera-viewport">${online ? `<img alt="Live preview for ${escapeHtml(camera.camera_name)}" class="camera-stream" data-lazy-preview="${API_BASE}/cameras/${encodeURIComponent(camera.camera_id)}/preview">` : ''}<div class="camera-offline" ${online ? 'hidden' : ''}>Camera Offline</div></div></article>`;
 }
 
-function observeDashboardStreams(container) {
-    const images=[...container.querySelectorAll('[data-lazy-preview]')];
-    if (!('IntersectionObserver' in window)) { images.forEach(img => { img.src=img.dataset.lazyPreview; }); return; }
-    const observer=new IntersectionObserver(entries => entries.forEach(entry => {
-        const img=entry.target;
-        if (entry.isIntersecting) { if (!img.src) img.src=img.dataset.lazyPreview; }
-        else img.removeAttribute('src');
-    }),{rootMargin:'200px'});
-    images.forEach(img => { img.addEventListener('error',()=>{ img.hidden=true; img.nextElementSibling.hidden=false; }); observer.observe(img); });
+let dashboardObserver;
+function observeDashboardStreams(container, reset = true) {
+    if (reset) dashboardObserver?.disconnect();
+    const images = container.querySelectorAll('[data-lazy-preview]');
+    if (reset && 'IntersectionObserver' in window) {
+        dashboardObserver = new IntersectionObserver(entries => {
+            for (const {target, isIntersecting} of entries) {
+                if (isIntersecting && !target.hasAttribute('src')) target.src = target.dataset.lazyPreview;
+                if (!isIntersecting) target.removeAttribute('src');
+            }
+        }, {rootMargin: '200px'});
+    }
+    for (const img of images) {
+        img.addEventListener('error', () => {
+            if (!img.hasAttribute('src')) return;
+            img.hidden = true;
+            img.removeAttribute('src');
+            dashboardObserver?.unobserve(img);
+            img.nextElementSibling.textContent = 'Preview interrupted. Reconnecting…';
+            img.nextElementSibling.hidden = false;
+        });
+        if (dashboardObserver) dashboardObserver.observe(img);
+        else img.src = img.dataset.lazyPreview;
+    }
 }
 
 // ========== MANAGED IP CAMERAS ==========
-const phoneRtspPaths = { main: 'live', sub: 'live' };
-
 function escapeHtml(value) {
-    const node = document.createElement('div');
-    node.textContent = value == null ? '' : String(value);
-    return node.innerHTML;
+    return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 }
 
 function resetCameraForm(pair = null) {
     const form = document.getElementById('cameraForm');
     if (!form) return;
     form.reset();
+    document.getElementById('cameraFormFeedback').hidden = true;
     document.getElementById('cameraPairId').value=pair?.pair_id || '';
     document.getElementById('cameraPairIdDisplay').value=pair?.pair_id || 'Generated automatically';
     document.getElementById('cameraPairName').value=pair?.pair_name || '';
@@ -471,6 +634,7 @@ function resetCameraForm(pair = null) {
         document.getElementById(`${prefix}CameraName`).value=camera?.camera_name || '';
         document.getElementById(`${prefix}CameraIp`).value=camera?.ip_address || '';
         document.getElementById(`${prefix}CameraPort`).value=camera?.rtsp_port || 8554;
+        document.getElementById(`${prefix}CameraProtocol`).value=camera?.protocol || 'rtsp';
         document.getElementById(`${prefix}CameraPath`).value=camera?.rtsp_path || 'live';
         document.getElementById(`${prefix}CameraUsername`).value='';
         document.getElementById(`${prefix}CameraPassword`).value='';
@@ -481,6 +645,8 @@ function resetCameraForm(pair = null) {
     plate.disabled = Boolean(pair?.plate_camera);
     plate.dispatchEvent(new Event('change'));
     form.hidden = false;
+    form.querySelectorAll('[data-test-form-camera]').forEach(b => { b.hidden = !pair?.[b.dataset.testFormCamera+'_camera']; });
+    document.getElementById('cameraPairName').focus();
 }
 
 async function loadCameras() {
@@ -491,93 +657,185 @@ async function loadCameras() {
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.error || 'Could not load cameras');
         const pairs=result.data || [];
-        list.innerHTML=pairs.length ? pairs.map(pair => `<article class="managed-pair-card"><header><div><h3>${escapeHtml(pair.pair_name)}</h3><p>${escapeHtml(pair.pair_id)} · ${escapeHtml(pair.direction)} · ${escapeHtml(pair.location)}</p></div><span class="pair-state ${pair.active_status ? 'online' : 'offline'}">${pair.active_status ? 'Active' : 'Inactive'}</span></header><div class="managed-pair-cameras">${managedPairCamera(pair.main_camera,'Main Camera','Helmet Detection')}${managedPairCamera(pair.plate_camera,'Plate Camera','Plate Number Recognition')}</div><div class="camera-actions"><button class="btn btn-secondary" data-camera-action="test" data-camera-id="${escapeHtml(pair.main_camera?.camera_id)}">Test Main</button>${pair.plate_camera ? `<button class="btn btn-secondary" data-camera-action="test" data-camera-id="${escapeHtml(pair.plate_camera.camera_id)}">Test Plate</button>` : ''}<button class="btn btn-secondary" data-camera-action="edit" data-pair-id="${escapeHtml(pair.pair_id)}">Edit Pair</button><button class="btn btn-secondary" data-camera-action="toggle" data-pair-id="${escapeHtml(pair.pair_id)}" data-active="${pair.active_status ? '0' : '1'}">${pair.active_status ? 'Deactivate' : 'Activate'}</button><button class="btn btn-danger" data-camera-action="delete" data-pair-id="${escapeHtml(pair.pair_id)}">Delete Pair</button></div></article>`).join('') : '<p class="no-data">No camera pairs have been registered.</p>';
-        list._pairs=pairs;
-    } catch (error) { list.innerHTML = `<p class="camera-error">${escapeHtml(error.message)}</p>`; }
+        const health = await window.iCaptureAuth.fetch('/api/health').then(r=>r.json()).catch(()=>({}));
+        for (const pair of pairs) {
+            if (pair.main_camera) pair.main_camera.analyzing = health.detection?.feeds?.[pair.main_camera.camera_id]?.fresh;
+        }
+        const signature = JSON.stringify(pairs.map(p => [p.pair_id, p.pair_name, p.direction, p.location, p.active_status,
+            ...[p.main_camera, p.plate_camera].map(c => c && [c.camera_id, c.camera_name, c.ip_address, c.rtsp_port, c.stream_type, c.online, c.analyzing])]));
+        list._pairs = pairs;
+        if (list.dataset.signature === signature) return;
+        list.dataset.signature = signature;
+        list.innerHTML=pairs.length ? pairs.map(pair => `<article class="managed-pair-card"><header><div><h3>${escapeHtml(pair.pair_name)}</h3><p>${escapeHtml(pair.pair_id)} · ${escapeHtml(pair.direction)} · ${escapeHtml(pair.location)}</p></div><span class="pair-state ${pair.active_status ? 'online' : 'offline'}">${isReplayRegistration(pair.main_camera) ? 'Test only · excluded from monitoring' : pair.active_status ? 'Enabled' : 'Disabled'}</span></header><div class="managed-pair-cameras">${managedPairCamera(pair.main_camera,'Main Camera','Helmet Detection')}${managedPairCamera(pair.plate_camera,'Plate Camera','Plate Number Recognition')}</div><div class="camera-actions"><button class="btn btn-secondary" data-camera-action="test" ${isReplayRegistration(pair.main_camera) || !pair.main_camera?.active_status ? 'disabled' : ''} data-camera-id="${escapeHtml(pair.main_camera?.camera_id)}">Test Main</button>${pair.plate_camera ? `<button class="btn btn-secondary" data-camera-action="test" ${isReplayRegistration(pair.plate_camera) || !pair.plate_camera.active_status ? 'disabled' : ''} data-camera-id="${escapeHtml(pair.plate_camera.camera_id)}">Test Plate</button>` : ''}<button class="btn btn-secondary" data-camera-action="edit" data-pair-id="${escapeHtml(pair.pair_id)}">Edit Pair</button><button class="btn btn-secondary" data-camera-action="toggle" data-pair-id="${escapeHtml(pair.pair_id)}" data-active="${pair.active_status ? '0' : '1'}">${pair.active_status ? 'Deactivate' : 'Activate'}</button><button class="btn btn-danger" data-camera-action="delete" data-pair-id="${escapeHtml(pair.pair_id)}">Delete Pair</button></div></article>`).join('') : '<p class="no-data">No cameras registered. Add a main camera to begin monitoring.</p>';
+    } catch (error) {
+        delete list.dataset.signature;
+        list.innerHTML = '<p class="camera-error">Camera registrations could not be loaded. <button type="button" class="text-button" data-camera-action="retry">Retry</button></p>';
+    }
 }
 
 function managedPairCamera(camera,title,role) {
     if (!camera) return `<div class="managed-pair-camera missing"><h4>${title}</h4><p>Optional camera not configured</p></div>`;
-    return `<div class="managed-pair-camera"><div><h4>${title}: ${escapeHtml(camera.camera_name)}</h4><p>${role}</p><small>${escapeHtml(camera.ip_address)}:${escapeHtml(camera.rtsp_port)} · ${escapeHtml(camera.stream_type)}</small></div><span class="camera-state ${camera.online ? 'online' : 'offline'}">${camera.online ? 'Online' : 'Offline'}</span></div>`;
+    return `<div class="managed-pair-camera"><div><h4>${title}: ${escapeHtml(camera.camera_name)}</h4><p>${role}</p><small>${escapeHtml(camera.ip_address)}:${escapeHtml(camera.rtsp_port)} · ${escapeHtml(camera.stream_type)}</small></div><span class="camera-state ${camera.online ? 'online' : 'offline'}">${camera.analyzing && camera.online ? 'Analyzing' : camera.online ? 'Connected' : 'Disconnected'}</span></div>`;
+}
+
+async function cameraRequest(path, method, payload) {
+    const options = {method};
+    if (payload !== undefined) {
+        options.headers = {'Content-Type': 'application/json'};
+        options.body = JSON.stringify(payload);
+    }
+    const response = await window.iCaptureAuth.fetch(API_BASE + '/cameras/' + path, options);
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.success) throw new Error(result.error || 'Camera request failed. Try again.');
+    return result;
+}
+
+function cameraFormValues(prefix) {
+    const value = name => document.getElementById(prefix + 'Camera' + name).value;
+    return {
+        camera_name: value('Name'), ip_address: value('Ip'), protocol: value('Protocol'), rtsp_port: Number(value('Port')),
+        rtsp_path: value('Path'), username: value('Username'), password: value('Password'), stream_type: value('Stream')
+    };
 }
 
 function initCameraManagement() {
     const form = document.getElementById('cameraForm');
-    if (!form) return;
+    const feedback = document.getElementById('cameraFormFeedback');
     const plate = document.getElementById('usePlateCamera');
+    const list = document.getElementById('cameraList');
+    const addButton = document.getElementById('showCameraForm');
+    const pairById = id => list._pairs?.find(pair => pair.pair_id === id);
+    const testCamera = id => cameraRequest(encodeURIComponent(id) + '/test', 'POST');
+
     plate.addEventListener('change', () => {
         const fields = document.getElementById('plateCameraFields');
         fields.hidden = fields.disabled = !plate.checked;
     });
-    document.getElementById('showCameraForm').addEventListener('click', () => resetCameraForm());
-    document.getElementById('cancelCameraForm').addEventListener('click', () => { form.hidden = true; });
+    addButton.addEventListener('click', () => resetCameraForm());
+    document.getElementById('cancelCameraForm').addEventListener('click', () => {
+        form.hidden = true;
+        addButton.focus();
+    });
     form.querySelectorAll('[data-test-form-camera]').forEach(button => button.addEventListener('click', async () => {
-        const pair=(document.getElementById('cameraList')._pairs || []).find(p => p.pair_id===document.getElementById('cameraPairId').value);
-        const camera=button.dataset.testFormCamera==='main' ? pair?.main_camera : pair?.plate_camera;
-        if (!camera) { showToast('Save the camera pair before testing its connection.','info'); return; }
-        const response=await fetch(`${API_BASE}/cameras/${encodeURIComponent(camera.camera_id)}/test`,{method:'POST'});
-        const result=await response.json();
-        showToast(result.message || result.error,result.success?'success':'error');
+        const pair = pairById(document.getElementById('cameraPairId').value);
+        const camera = pair?.[button.dataset.testFormCamera + '_camera'];
+        if (!camera) return;
+        button.disabled = true;
+        try {
+            const result = await testCamera(camera.camera_id);
+            showToast(result.message || 'Checking the connection.');
+        } catch (error) {
+            showToast(error.message, 'error');
+        } finally {
+            button.disabled = false;
+        }
     }));
     form.addEventListener('submit', async event => {
-        event.preventDefault(); const id=document.getElementById('cameraPairId').value;
-        const cameraPayload=prefix => ({camera_name:document.getElementById(`${prefix}CameraName`).value,ip_address:document.getElementById(`${prefix}CameraIp`).value,rtsp_port:Number(document.getElementById(`${prefix}CameraPort`).value),rtsp_path:document.getElementById(`${prefix}CameraPath`).value,username:document.getElementById(`${prefix}CameraUsername`).value,password:document.getElementById(`${prefix}CameraPassword`).value,stream_type:document.getElementById(`${prefix}CameraStream`).value});
-        const payload={pair_name:document.getElementById('cameraPairName').value,location:document.getElementById('cameraLocation').value,direction:document.getElementById('cameraDirection').value,active_status:document.getElementById('cameraActive').checked,main_camera:cameraPayload('main'),plate_camera:plate.checked ? cameraPayload('plate') : null};
-        const response=await fetch(`${API_BASE}/cameras/pairs${id ? `/${encodeURIComponent(id)}` : ''}`,{method:id?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-        let result;
-        try { result = await response.json(); }
-        catch (_) { showToast(`Camera API returned HTTP ${response.status}. Check the server terminal.`, 'error'); return; }
-        if (!response.ok || !result.success) { showToast(result.error || 'Could not save camera', 'error'); return; }
-        form.hidden=true; showToast('Camera pair saved. Connections are being checked.','success'); loadCameras(); loadDashboardCameras();
+        event.preventDefault();
+        const submit = form.querySelector('[type=submit]');
+        if (submit.disabled) return;
+        submit.disabled = true;
+        feedback.hidden = true;
+        const id = document.getElementById('cameraPairId').value;
+        const payload = {
+            pair_name: document.getElementById('cameraPairName').value,
+            location: document.getElementById('cameraLocation').value,
+            direction: document.getElementById('cameraDirection').value,
+            active_status: document.getElementById('cameraActive').checked,
+            main_camera: cameraFormValues('main'),
+            plate_camera: plate.checked ? cameraFormValues('plate') : null
+        };
+        try {
+            await cameraRequest(id ? 'pairs/' + encodeURIComponent(id) : 'pairs', id ? 'PUT' : 'POST', payload);
+            form.hidden = true;
+            addButton.focus();
+            showToast('Camera pair saved. Connections are being checked.', 'success');
+            await loadCameras();
+        } catch (error) {
+            feedback.textContent = error.message || 'Could not save the camera. Try again.';
+            feedback.hidden = false;
+        } finally {
+            submit.disabled = false;
+        }
     });
-    document.getElementById('cameraList').addEventListener('click', async event => {
-        const button = event.target.closest('[data-camera-action]'); if (!button) return;
-        const id=button.dataset.cameraId,pairId=button.dataset.pairId,action=button.dataset.cameraAction;
-        if(action==='edit') return resetCameraForm((document.getElementById('cameraList')._pairs || []).find(p => p.pair_id===pairId));
-        if(action==='delete' && !confirm('Delete both camera registrations? Historical violations and evidence will be preserved.')) return;
-        if(action==='toggle' && !confirm(`${button.dataset.active==='1'?'Activate':'Deactivate'} this camera pair?`)) return;
-        let endpoint=`${API_BASE}/cameras/${encodeURIComponent(id)}/test`,options={method:'POST'};
-        if(action==='delete'){endpoint=`${API_BASE}/cameras/pairs/${encodeURIComponent(pairId)}`;options={method:'DELETE'};}
-        if(action==='toggle'){endpoint=`${API_BASE}/cameras/pairs/${encodeURIComponent(pairId)}/active`;options={method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({active_status:button.dataset.active==='1'})};}
-        const response=await fetch(endpoint,options); const result=await response.json();
-        showToast(result.message || (result.success?'Camera pair updated':result.error),result.success?'success':'error'); loadCameras(); loadDashboardCameras();
+    list.addEventListener('click', async event => {
+        const button = event.target.closest('[data-camera-action]');
+        if (!button) return;
+        const {cameraAction: action, pairId, cameraId} = button.dataset;
+        if (action === 'retry') return loadCameras();
+        if (action === 'edit') return resetCameraForm(pairById(pairId));
+        const enable = button.dataset.active === '1';
+        if (action === 'delete' && !confirm('Delete this camera registration? Its historical violations and evidence will remain available.')) return;
+        if (action === 'toggle' && !confirm((enable ? 'Activate' : 'Deactivate') + ' this camera pair?')) return;
+        button.disabled = true;
+        try {
+            const path = 'pairs/' + encodeURIComponent(pairId);
+            let result;
+            if (action === 'test') result = await testCamera(cameraId);
+            if (action === 'delete') result = await cameraRequest(path, 'DELETE');
+            if (action === 'toggle') result = await cameraRequest(path + '/active', 'PATCH', {active_status: enable});
+            showToast(result.message || 'Camera pair updated.', 'success');
+            await loadCameras();
+        } catch (error) {
+            showToast(error.message, 'error');
+        } finally {
+            button.disabled = false;
+        }
     });
 }
 
 // ========== CLOSE MODAL ==========
+let incidentGallery;
+
+function releaseReviewPhoto() {
+    incidentGallery?.destroy();
+    incidentGallery = null;
+}
+
 function closeModal() {
     const modal = document.getElementById('violationModal');
     if (modal) {
+        modal.close();
         modal.classList.remove('active');
+        releaseReviewPhoto();
     }
 }
 
-function showViolationModal(violation, ltoData = null, ltoLookupError = false) {
+function showViolationModal(violation, ltoData = null, ltoLookupError = null) {
     const modal = document.getElementById('violationModal');
     const modalBody = document.getElementById('modalBody');
 
     const evStatus = violation.evidence_status || 'active';
     const isPreserved = Boolean(violation.is_preserved);
     const isUnderReview = Boolean(violation.is_under_review);
+    const dismissed = violation.status === 'dismissed';
 
     const riderSrc = getEvidenceImageUrl(violation.id, 'rider');
+    const views = violation.rider_views || [];
+    const retained = Boolean(violation.has_citation_photo);
     const plateSrc = getEvidenceImageUrl(violation.id, 'plate');
+    const suggested = !violation.plate_number && violation.plate_suggestion;
+    releaseReviewPhoto();
 
     modalBody.innerHTML = `
+        ${dismissed ? `
+            <div class="dismissed-notice">
+                <span class="badge badge-dismissed">Dismissed</span>
+                <button type="button" class="button primary" data-restore="${violation.id}">Restore to Pending Review</button>
+            </div>` : ''}
         <div class="modal-layout">
             <div class="modal-left">
-                <h3 class="modal-section-title">Rider Identification</h3>
-                <div class="evidence-image-large">
-                    ${evStatus === 'expired' 
-                        ? '<div class="modal-img-placeholder expired"><span style="font-size: 2.5rem">⏳</span><p>Evidence Image Expired & Safely Removed</p><small style="color: var(--text-muted)">Record retained for legal/reporting integrity</small></div>'
-                        : (violation.rider_image_path
-                            ? `<img src="${riderSrc}" alt="Rider" class="modal-img">`
-                            : '<div class="modal-img-placeholder"><span style="font-size: 4rem">📷</span><p>No rider image</p></div>'
-                          )
-                    }
+                <div class="rider-heading">
+                    <h3 class="modal-section-title">Rider photos</h3>
+                    <span>${escapeHtml((violation.review_reason || '').replace('Single photo','One detection'))}</span>
                 </div>
-                
-                <h3 class="modal-section-title">Plate Number</h3>
+                <div id="incidentPhotos"></div>
+                ${dismissed ? '' : `
+                <p id="reviewPhotoHint" role="status"></p>
+                <label class="inspect-choice"><input type="checkbox" id="approveRiderPhoto" disabled>
+                    <span>I inspected this photo and verified the helmet violation, motorcycle and plate.</span></label>`}
+
+                <h3 class="modal-section-title">Plate image</h3>
                 <div class="evidence-image-large">
                     ${evStatus === 'expired' 
                         ? '<div class="modal-img-placeholder expired"><span style="font-size: 2.5rem">⏳</span><p>Plate Image Expired & Safely Removed</p><small style="color: var(--text-muted)">Historical metadata preserved</small></div>'
@@ -596,14 +854,18 @@ function showViolationModal(violation, ltoData = null, ltoLookupError = false) {
                     <div class="detail-item">
                         <label>Plate Number</label>
                         ${violation.plate_number
-                            ? `<div class="detail-value">${escapeHtml(violation.plate_number)}</div>`
-                            : `<div class="detail-value" style="color: var(--warning);">${violation.plate_image_path ? 'Check the plate image' : 'No plate captured'}</div>
-                               <div style="display:flex; gap:.5rem; margin-top:.65rem;">
-                                   <input id="manualPlateNumber" maxlength="10" placeholder="Enter verified plate number"
-                                       style="flex:1; min-width:0; padding:.7rem; text-transform:uppercase; background:var(--bg-primary); border:1px solid var(--border); border-radius:var(--radius-md); color:var(--text-primary);">
-                                   <button type="button" class="modal-btn modal-btn-secondary" id="savePlateNumberBtn" style="width:auto; margin:0;">Save</button>
-                               </div>
-                               <small style="display:block; margin-top:.4rem; color:var(--text-muted);">Enter 5–8 letters or digits only if you can verify the plate. Otherwise leave the field blank.</small>`}
+                            ? `<div class="detail-value">${escapeHtml(violation.plate_number)} · Confirmed</div>`
+                            : dismissed ? '<div class="detail-value">No confirmed plate</div>'
+                            : `<div class="detail-value" style="color:var(--warning)">${suggested ? 'Unconfirmed suggestion' :
+                                violation.plate_image_path ? 'Read the plate image manually' : 'No plate captured'}</div>`}
+                        ${!dismissed && violation.status !== 'issued' && !retained ? `
+                            <div class="plate-entry">
+                                <input id="manualPlateNumber" aria-label="Plate number" aria-describedby="plateHint" maxlength="10"
+                                       placeholder="Enter plate" autocomplete="off" spellcheck="false"
+                                       value="${escapeHtml(violation.plate_number || suggested || '')}">
+                                <button type="button" class="modal-btn modal-btn-primary" id="savePlateNumberBtn">Confirm plate</button>
+                            </div>
+                            <small id="plateHint" role="status">Check the image and correct any errors. Confirming runs a simulated LTO lookup.</small>` : ''}
                     </div>
                     
                     <div class="detail-item">
@@ -619,7 +881,7 @@ function showViolationModal(violation, ltoData = null, ltoLookupError = false) {
                     
                     <div class="detail-item">
                         <label>Location</label>
-                        <div class="detail-value">${violation.camera_location}</div>
+                        <div class="detail-value">${escapeHtml(violation.camera_location)}</div>
                     </div>
                     
                     <div class="detail-item">
@@ -648,8 +910,9 @@ function showViolationModal(violation, ltoData = null, ltoLookupError = false) {
                     ` : ''}
                 </div>
                 
+                ${!dismissed && violation.plate_number && !ltoData ? '<button type="button" class="text-button" id="lookupPlate">Look up confirmed plate in simulated LTO</button>' : ''}
                 ${ltoData ? `
-                    <div style="background: var(--bg-primary); padding: 1rem; border-radius: var(--radius-md); margin: 1rem 0; border-left: 3px solid ${ltoData.is_fully_registered ? 'var(--success)' : 'var(--warning)'};">
+                    <div data-plate-owner style="background: var(--bg-primary); padding: 1rem; border-radius: var(--radius-md); margin: 1rem 0; border-left: 3px solid ${ltoData.is_fully_registered ? 'var(--success)' : 'var(--warning)'};">
                         <h4 style="font-size: 0.9375rem; margin-bottom: 0.75rem; color: var(--accent-secondary);">📋 LTO Registration Info</h4>
                         <div style="display: grid; gap: 0.5rem; font-size: 0.875rem;">
                             <div style="display: flex; justify-content: space-between;">
@@ -671,13 +934,13 @@ function showViolationModal(violation, ltoData = null, ltoLookupError = false) {
                             <div style="display: flex; justify-content: space-between;">
                                 <span style="color: var(--text-muted);">Status:</span>
                                 <span style="color: ${ltoData.is_fully_registered ? 'var(--success)' : 'var(--warning)'}; font-weight: 600;">
-                                    ${ltoData.validity_status}
+                                    ${escapeHtml(ltoData.validity_status)}
                                 </span>
                             </div>
                             ${!ltoData.is_fully_registered ? `
                                 <div style="display: flex; justify-content: space-between;">
                                     <span style="color: var(--text-muted);">Missing:</span>
-                                    <span style="color: var(--danger); font-weight: 600;">${ltoData.document_status}</span>
+                                    <span style="color: var(--danger); font-weight: 600;">${escapeHtml(ltoData.document_status)}</span>
                                 </div>
                             ` : ''}
                             ${ltoData.total_unpaid_fines > 0 ? `
@@ -692,7 +955,7 @@ function showViolationModal(violation, ltoData = null, ltoLookupError = false) {
                     <div style="background: rgba(239, 68, 68, 0.1); padding: 1rem; border-radius: var(--radius-md); margin: 1rem 0; border-left: 3px solid var(--danger);">
                         <p style="font-size: 0.875rem; color: var(--danger); margin: 0;">LTO lookup unavailable. Please try again.</p>
                     </div>
-                ` : (violation.plate_number ? `
+                ` : (violation.plate_number && ltoLookupError === false ? `
                     <div style="background: rgba(245, 158, 11, 0.1); padding: 1rem; border-radius: var(--radius-md); margin: 1rem 0; border-left: 3px solid var(--warning);">
                         <p style="font-size: 0.875rem; color: var(--text-muted); margin: 0;">ℹ️ No LTO record found</p>
                     </div>
@@ -709,10 +972,11 @@ function showViolationModal(violation, ltoData = null, ltoLookupError = false) {
                 </div>
 
                 <h3 class="modal-section-title">Violation Actions</h3>
+                ${dismissed ? '' : `
                 <button type="button" class="modal-btn modal-btn-primary" id="issueCitationBtn" ${violation.plate_number ? '' : 'disabled title="Verify and save the plate number first"'}
                     style="${violation.plate_number ? '' : 'opacity:.5; cursor:not-allowed;'}">${violation.plate_number ? 'Issue Citation' : 'Verify Plate Before Issuing Citation'}</button>
                 ${ltoData ? `
-                    <div style="display:flex; gap:.5rem; margin-top:.5rem;">
+                    <div data-plate-owner style="display:flex; gap:.5rem; margin-top:.5rem;">
                         <button type="button" class="modal-btn modal-btn-secondary" id="sendTestSmsBtn"
                             ${['verified', 'issued'].includes(violation.status) && ltoData.contact_verified && ltoData.owner_contact ? '' : 'disabled'}
                             style="flex:1; ${['verified', 'issued'].includes(violation.status) && ltoData.contact_verified && ltoData.owner_contact ? '' : 'opacity:.5; cursor:not-allowed;'}">Send SMS</button>
@@ -721,53 +985,160 @@ function showViolationModal(violation, ltoData = null, ltoLookupError = false) {
                             style="flex:1; ${['verified', 'issued'].includes(violation.status) && ltoData.contact_verified && ltoData.owner_email ? '' : 'opacity:.5; cursor:not-allowed;'}">Send Email</button>
                     </div>
                 ` : ''}
-                <button type="button" class="modal-btn modal-btn-warning" id="falsePositiveBtn">Mark as False Positive</button>
+                <button type="button" class="modal-btn modal-btn-warning" id="falsePositiveBtn">Mark as False Positive</button>`}
                 <button type="button" class="modal-btn modal-btn-secondary" id="exportViolationBtn">📥 Export Data</button>
-                
+
+                ${dismissed ? '' : `
                 <div style="margin-top: 1.5rem;">
                     <label style="display: block; margin-bottom: 0.5rem; font-weight: 600; color: var(--text-secondary);">Update Status</label>
-                    <select id="statusUpdate" style="width: 100%; padding: 0.75rem; background: var(--bg-primary); border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--text-primary); font-size: 0.875rem;">
+                    <select aria-label="Incident status" id="statusUpdate" style="width: 100%; padding: 0.75rem; background: var(--bg-primary); border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--text-primary); font-size: 0.875rem;">
                         <option value="pending" ${violation.status === 'pending' ? 'selected' : ''}>Pending Review</option>
-                        <option value="verified" ${violation.status === 'verified' ? 'selected' : ''} ${violation.plate_number ? '' : 'disabled'}>Citation Issued${violation.plate_number ? '' : ' — verify plate first'}</option>
-                        <option value="dismissed" ${violation.status === 'dismissed' ? 'selected' : ''}>Dismissed</option>
+                        <option value="verified" ${violation.status === 'verified' ? 'selected' : ''} ${violation.plate_number ? '' : 'disabled'}>Verified${violation.plate_number ? '' : ' — verify plate first'}</option>
+                        <option value="issued" ${violation.status === 'issued' ? 'selected' : ''} ${violation.plate_number ? '' : 'disabled'}>Citation issued${violation.plate_number ? '' : ' — verify plate first'}</option>
+                        <option value="dismissed">Dismissed</option>
                     </select>
-                    <button onclick="updateViolationStatus(${violation.id})" style="margin-top: 1rem; width: 100%; padding: 0.75rem; background: var(--accent-primary); color: white; border: none; border-radius: var(--radius-md); cursor: pointer; font-weight: 600; transition: background 0.2s;">
+                    <button type="button" id="updateStatusBtn" class="modal-btn modal-btn-primary" style="margin-top: 1rem;">
                         Update Status
                     </button>
-                </div>
+                </div>`}
             </div>
         </div>
     `;
 
+    const approval = document.getElementById('approveRiderPhoto');
+    const issueButton = document.getElementById('issueCitationBtn');
+    const statusSelect = document.getElementById('statusUpdate');
+    const plateInput = document.getElementById('manualPlateNumber');
+    const lookupButton = document.getElementById('lookupPlate');
+    const savePlateBtn = document.getElementById('savePlateNumberBtn');
+    async function lookupOwner(button) {
+        const current = violation.plate_number;
+        button.disabled = true;
+        button.textContent = 'Checking simulated LTO…';
+        if (plateInput) plateInput.disabled = true;
+        if (savePlateBtn) savePlateBtn.disabled = true;
+        let result;
+        try {
+            const response = await window.iCaptureAuth.fetch(`${API_BASE}/lto/violations/${violation.id}/lookup`, {
+                method: 'POST', headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({confirmed_plate: current}), signal: AbortSignal.timeout(12000)
+            });
+            if (response.ok) result = await response.json();
+        } catch { /* Confirmation is independent of the optional simulation. */ }
+        if (button.isConnected && modal.open && violation.plate_number === current) {
+            showViolationModal(violation, result?.data || null, !result?.success);
+        }
+    }
+    lookupButton?.addEventListener('click', () => lookupOwner(lookupButton));
+    function syncApproval() {
+        if (dismissed) return;
+        const plateChanged = plateInput && plateInput.value !== (violation.plate_number || '');
+        if (lookupButton) lookupButton.disabled = Boolean(plateChanged || plateInput?.disabled);
+        if (savePlateBtn) savePlateBtn.disabled = plateInput.disabled || !plateInput.value.trim() || !plateChanged;
+        modalBody.querySelectorAll('[data-plate-owner]').forEach(el => { el.hidden = Boolean(plateChanged); });
+        document.getElementById('exportViolationBtn').disabled = Boolean(plateChanged && violation.plate_number);
+        approval.disabled = !approval.dataset.digest || !violation.plate_number || plateChanged
+            || approval.dataset.supplementary === 'true';
+        if (approval.disabled) approval.checked = false;
+        const ready = approval.checked && !approval.disabled && Boolean(violation.plate_number);
+        issueButton.disabled = !ready;
+        issueButton.style.opacity = ready ? '' : '.5';
+        for (const value of ['issued', 'verified']) {
+            statusSelect.querySelector(`option[value="${value}"]`).disabled = !ready;
+        }
+    }
+    approval?.addEventListener('change', syncApproval);
+    plateInput?.addEventListener('input', syncApproval);
+    syncApproval();
+    const sources = views.length ? [...views] : [null];
+    if (retained && views.length && !views.some(view => view.approved)) sources.unshift(null);
+    const items = sources.map((view, index) => {
+        const approved = retained && (!view || Boolean(view.approved));
+        const context = Boolean(view?.context_only);
+        const time = view ? new Date(view.captured_at * 1000).toLocaleTimeString([], {
+            hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3, hourCycle: 'h23'
+        }) : '';
+        const name = 'Photo '+Number(view?.slot || index+1);
+        const offset = context ? view.captured_at - views[0].captured_at : 0;
+        return {
+            url: view && !approved ? riderSrc+'?view='+Number(view.slot) : riderSrc,
+            title: approved ? 'Approved citation photo' : context ? 'Nearby frame' : name,
+            short: approved ? 'Approved' : context ? 'Nearby' : name,
+            time: context ? Math.abs(offset).toFixed(2)+' s '+(offset < 0 ? 'before' : 'after') : time,
+            blur: view?.blur_warning ?? violation.head_blur_warning,
+            approved, context
+        };
+    });
+    incidentGallery = RiderGallery.mount(document.getElementById('incidentPhotos'), items, {
+        authenticated: true,
+        initial: Math.max(0, items.findIndex(item => item.approved)),
+        description: views.length ? 'Detection photos show the motorcycle on the left and a head close-up on the right.' : '',
+        onChange(item, digest) {
+            if (dismissed) return;
+            approval.checked = false;
+            delete approval.dataset.digest;
+            delete approval.dataset.plate;
+            const comparison = item.context || (retained && !item.approved);
+            approval.dataset.supplementary = String(comparison);
+            if (digest && !comparison) {
+                approval.dataset.digest = digest;
+                approval.dataset.plate = violation.plate_number || '';
+            }
+            document.getElementById('reviewPhotoHint').textContent = comparison
+                ? retained ? 'The approved photo stays with this citation.' : 'Choose a detection photo to enable approval.'
+                : !violation.plate_number ? 'Confirm the plate number to enable photo approval.' : '';
+            syncApproval();
+        }
+    });
     const exportViolationBtn = document.getElementById('exportViolationBtn');
     if (exportViolationBtn) {
         exportViolationBtn.addEventListener('click', () => exportViolationCSV(violation, ltoData));
     }
 
-    const savePlateBtn = document.getElementById('savePlateNumberBtn');
     if (savePlateBtn) {
         savePlateBtn.addEventListener('click', async () => {
             const input = document.getElementById('manualPlateNumber');
-            const plateNumber = (input?.value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+            const hint = document.getElementById('plateHint');
+            const plateNumber = input.value.toUpperCase().replace(/[ -]/g, '');
             if (!/^[A-Z0-9]{5,8}$/.test(plateNumber)) {
-                showToast('Enter a valid plate number with 5 to 8 letters or digits');
+                hint.textContent = 'Enter 5 to 8 letters or digits. Spaces and hyphens are optional.';
+                input.focus();
                 return;
             }
+            input.disabled = savePlateBtn.disabled = true;
+            ltoData = null;
+            modalBody.querySelectorAll('[data-plate-owner]').forEach(el => el.remove());
+            savePlateBtn.textContent = 'Confirming…';
             try {
                 const response = await window.iCaptureAuth.fetch(`${API_BASE}/violations/${violation.id}`, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ plate_number: plateNumber })
+                    body: JSON.stringify({plate_number:plateNumber, confirm_plate:true, previous_plate:violation.plate_number || null}),
+                    signal: AbortSignal.timeout(12000)
                 });
                 const result = await response.json();
-                if (!response.ok || !result.success) throw new Error(result.error || 'Update failed');
-                violation.plate_number = plateNumber;
-                showToast('Plate number verified and saved');
-                await viewViolation(violation.id);
+                if (!response.ok || !result.success) {
+                    hint.textContent = response.status === 409 ? 'The record changed. Reopen it before confirming.'
+                        : 'Could not confirm the plate. Check the number and try again.';
+                    return;
+                }
+                if (violation.status === 'verified' && violation.plate_number !== result.plate_number) violation.status = 'pending';
+                violation.plate_number = result.plate_number;
+                showToast('Plate confirmed');
                 fetchViolations();
                 fetchAlerts();
-            } catch (error) {
-                showToast(error.message || 'Failed to save plate number');
+                if (savePlateBtn.isConnected && modal.open) {
+                    showViolationModal(violation);
+                    await lookupOwner(document.getElementById('lookupPlate'));
+                }
+            } catch {
+                hint.textContent = 'Could not verify the save. Reopen the alert to check before retrying.';
+            } finally {
+                if (savePlateBtn.isConnected) {
+                    input.disabled = false;
+                    savePlateBtn.textContent = 'Confirm plate';
+                    syncApproval();
+                }
             }
         });
     }
@@ -800,14 +1171,17 @@ function showViolationModal(violation, ltoData = null, ltoLookupError = false) {
         });
     }
 
-    const issueCitationBtn = document.getElementById('issueCitationBtn');
-    if (issueCitationBtn) {
-        issueCitationBtn.addEventListener('click', () => {
-            const statusSelect = document.getElementById('statusUpdate');
-            if (statusSelect) statusSelect.value = 'verified';
-            updateViolationStatus(violation.id);
-        });
+    function saveDecision(button, status) {
+        statusSelect.value = status;
+        updateViolationStatus(violation.id, violation.status, status, button);
     }
+    issueButton?.addEventListener('click', () => {
+        if (confirm('Issue a citation for this reviewed incident?')) saveDecision(issueButton, 'issued');
+    });
+    document.getElementById('updateStatusBtn')?.addEventListener('click', event =>
+        saveDecision(event.currentTarget, statusSelect.value));
+    document.getElementById('falsePositiveBtn')?.addEventListener('click', event =>
+        saveDecision(event.currentTarget, 'dismissed'));
 
     const sendSimulatedNotification = async channel => {
         if (!confirm(`Record a simulated ${channel.toUpperCase()} delivery to the registered test contact?`)) return;
@@ -827,106 +1201,83 @@ function showViolationModal(violation, ltoData = null, ltoLookupError = false) {
     document.getElementById('sendTestSmsBtn')?.addEventListener('click', () => sendSimulatedNotification('sms'));
     document.getElementById('sendTestEmailBtn')?.addEventListener('click', () => sendSimulatedNotification('email'));
 
-    const falsePositiveBtn = document.getElementById('falsePositiveBtn');
-    if (falsePositiveBtn) {
-        falsePositiveBtn.addEventListener('click', () => {
-            const statusSelect = document.getElementById('statusUpdate');
-            if (statusSelect) statusSelect.value = 'dismissed';
-            updateViolationStatus(violation.id);
-        });
-    }
-
     modal.classList.add('active');
+    if (!modal.open) modal.showModal();
+    document.getElementById('closeModal').focus();
 }
 
 // ========== UPDATE VIOLATION STATUS ==========
-async function updateViolationStatus(id) {
-    const newStatus = document.getElementById('statusUpdate').value;
+async function updateViolationStatus(id, previousStatus, newStatus, button) {
+    const modal = button.closest('#violationModal');
+    const container = button.closest('#modalBody, .violation-card');
+    if (container.getAttribute('aria-busy') === 'true') return;
+    container.querySelector('.decision-error')?.remove();
+    function showError(message) {
+        if (!button.isConnected || (modal && !modal.open)) return showToast(message, 'error');
+        const error = document.createElement('p');
+        error.className = 'decision-error';
+        error.setAttribute('role', 'alert');
+        error.textContent = message;
+        (modal ? button : button.closest('.violation-actions')).after(error);
+    }
+    const payload = {status: newStatus, previous_status: previousStatus};
+    if (newStatus === 'verified' || newStatus === 'issued') {
+        const approval = document.getElementById('approveRiderPhoto');
+        if (!approval?.checked || approval.disabled || !approval.dataset.plate) {
+            showError('Inspect the rider photo and verify the plate before continuing.');
+            return;
+        }
+        Object.assign(payload, {photo_approved: true, reviewed_photo: approval.dataset.digest,
+                               reviewed_plate: approval.dataset.plate});
+    }
 
+    const restoring = previousStatus === 'dismissed';
+    const label = button.textContent;
+    container.setAttribute('aria-busy', 'true');
+    button.disabled = true;
+    button.textContent = restoring ? 'Restoring…' : 'Saving…';
     try {
         const response = await window.iCaptureAuth.fetch(`${API_BASE}/violations/${id}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ status: newStatus })
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(12000)
         });
 
         const result = await response.json();
-
-        if (result.success) {
-            showToast('Status updated successfully');
-            closeModal();
-            fetchViolations();
-            fetchAlerts();
+        if (response.status !== 409 && (!response.ok || !result.success)) {
+            showError(response.status === 403 ? 'Sign in again as an administrator to save changes.'
+                : 'Could not save the decision. Reopen the record and try again.');
+            return;
+        }
+        if (modal?.open && button.isConnected) closeModal();
+        if (response.status === 409) {
+            showToast(result.error || 'This record changed. Check its current status.', 'error');
         } else {
-            showToast(result.error || 'Failed to update status');
+            showToast(restoring ? 'Restored to Pending Review.'
+                : newStatus === 'dismissed' ? 'Archived. Find this citation under Dismissed.'
+                : 'Status updated successfully', 'success');
         }
-    } catch (error) {
-        console.error('Error updating status:', error);
-        showToast('Error updating status');
-    }
-}
-
-// ========== REPORTS PAGE ==========
-let currentReportRange = 'today';
-
-async function fetchReportsData() {
-    try {
-        // Fetch dashboard stats
-        const statsResponse = await fetch(`${API_BASE}/dashboard/stats`);
-        const statsResult = await statsResponse.json();
-
-        if (statsResult.success) {
-            displayReportsStats(statsResult.data);
+        const grid = document.getElementById('violationsGrid');
+        const row = document.activeElement.closest('.violation-card') || button.closest('.violation-card');
+        const index = Array.from(grid.children).indexOf(row);
+        fetchAlerts();
+        await fetchViolations();
+        if (index >= 0 && !row.isConnected && document.activeElement === document.body) {
+            const next = grid.children[Math.min(index, grid.children.length - 1)];
+            (next?.querySelector('.btn-view') || document.getElementById('statusFilter')).focus();
         }
-
-        // Fetch violations for charts and table
-        await updateReportsPage();
-    } catch (error) {
-        console.error('Error fetching reports data:', error);
+    } catch {
+        showError('Could not confirm the change. Refresh the list before trying again.');
+    } finally {
+        container.removeAttribute('aria-busy');
+        button.disabled = false;
+        button.textContent = label;
     }
 }
 
-function displayReportsStats(data) {
-    // Update stat cards
-    const totalEl = document.getElementById('totalViolationsToday');
-    const alertsEl = document.getElementById('activeAlerts');
-    const citationsEl = document.getElementById('citationsIssued');
 
-    const todayTotal = data.today?.total_violations || 0;
-    const pendingCount = data.pending_count || 0;
-    const verifiedCount = data.today?.verified || 0;
 
-    if (totalEl) totalEl.textContent = todayTotal;
-    if (alertsEl) alertsEl.textContent = pendingCount;
-    if (citationsEl) citationsEl.textContent = verifiedCount;
-
-    // Update percentage changes (simulate based on data)
-    const violationsChangeEl = document.getElementById('violationsChange');
-    const alertsChangeEl = document.getElementById('alertsChange');
-    const citationsChangeEl = document.getElementById('citationsChange');
-
-    if (violationsChangeEl) {
-        const pct = todayTotal > 0 ? '+' + ((todayTotal / Math.max(todayTotal - 1, 1)) * 8.2).toFixed(1) : '+0';
-        violationsChangeEl.textContent = `↑ ${pct}%`;
-        violationsChangeEl.className = 'stat-change positive';
-    }
-    if (alertsChangeEl) {
-        alertsChangeEl.textContent = `↓ -1.0%`;
-        alertsChangeEl.className = 'stat-change negative';
-    }
-    if (citationsChangeEl) {
-        const pct = verifiedCount > 0 ? '+2.8' : '+0';
-        citationsChangeEl.textContent = `↑ ${pct}%`;
-        citationsChangeEl.className = 'stat-change positive';
-    }
-}
-
-function initCharts() {
-    // Placeholder for chart initialization
-    console.log('Charts initialized');
-}
-
-// ========== UTILITIES ==========
 function formatDateTime(dateStr) {
     if (!dateStr) return '-';
     const date = new Date(dateStr);
@@ -946,12 +1297,14 @@ function formatLocalDate(date) {
     return `${year}-${month}-${day}`;
 }
 
+let toastTimer;
 function showToast(message, type = 'info') {
     const toast = document.getElementById('toast');
     toast.textContent = message;
     toast.className = 'toast show ' + type;
 
-    setTimeout(() => {
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
         toast.classList.remove('show');
         toast.classList.remove(type);
     }, 4000);
@@ -967,42 +1320,42 @@ function updatePageInfo(count) {
     const nextBtn = document.getElementById('nextPage');
 
     if (prevBtn) prevBtn.disabled = currentPage === 1;
-    if (nextBtn) nextBtn.disabled = count < itemsPerPage;
+    if (nextBtn) nextBtn.disabled = count <= itemsPerPage;
 }
 
 // ========== INITIALIZATION ==========
 document.addEventListener('DOMContentLoaded', () => {
-    // Initialize page navigation
-    initPageNavigation();
     initCameraManagement();
-
-    const notificationBell = document.getElementById('notificationBell');
-    if (notificationBell) notificationBell.addEventListener('click', enableNotifications);
-
-    const mobileMenuBtn = document.getElementById('mobileMenuBtn');
-    const sidebar = document.querySelector('.sidebar');
-    if (mobileMenuBtn && sidebar) {
-        mobileMenuBtn.addEventListener('click', () => {
-            const isOpen = sidebar.classList.toggle('is-open');
-            mobileMenuBtn.setAttribute('aria-expanded', String(isOpen));
-        });
-        document.querySelectorAll('.nav-link').forEach(link => link.addEventListener('click', () => {
-            sidebar.classList.remove('is-open');
-            mobileMenuBtn.setAttribute('aria-expanded', 'false');
-        }));
+    initPageNavigation();
+    const bell = document.getElementById('notificationBell');
+    bell.onclick = enableNotifications;
+    refreshNotificationControl();
+    const sound = document.getElementById('soundAlerts');
+    sound.checked = localStorage.getItem('icapture.sound') === 'on';
+    sound.onchange = () => localStorage.setItem('icapture.sound', sound.checked ? 'on' : 'off');
+    for (const [id, key] of [['dateRangeFilter','dateRange'],['locationFilter','location']]) {
+        document.getElementById(id).onchange = event => {
+            currentFilters[key] = event.target.value;
+            currentPage = 1;
+            fetchViolations();
+        };
     }
 
     // Update datetime
     updateDateTime();
     setInterval(updateDateTime, 60000);
 
-    // Load initial data for dashboard
-    fetchAlerts();
-    loadDashboardCameras();
+    // Refresh the short rolling rates independently of registrations and counts.
     setInterval(() => {
-        if (!document.hidden && document.getElementById('dashboard-page')?.classList.contains('active')) {
-            loadDashboardCameras();
+        if (!document.hidden && document.getElementById('dashboard-page').classList.contains('active')) {
+            loadDetectionState();
         }
+    }, 1000);
+
+    setInterval(() => {
+        if (document.hidden) return;
+        if (document.getElementById('dashboard-page').classList.contains('active')) loadDashboardCameras();
+        if (document.getElementById('cameras-page').classList.contains('active')) loadCameras();
     }, 10000);
 
     // Surface a saved violation without continuously flooding the backend.
@@ -1024,8 +1377,20 @@ document.addEventListener('DOMContentLoaded', () => {
     if (statusFilter) {
         statusFilter.addEventListener('change', (e) => {
             currentFilters.status = e.target.value;
+            document.getElementById('violationsHeading').textContent =
+                currentFilters.status === 'dismissed' ? 'Dismissed citations' : 'Review queue';
+            lastViolationsData = null;
+            document.getElementById('violationsGrid').innerHTML =
+                '<div class="empty-line" role="status">Loading records…</div>';
             currentPage = 1;
             fetchViolations();
+        });
+    }
+
+    for (const id of ['violationsGrid', 'modalBody']) {
+        document.getElementById(id).addEventListener('click', event => {
+            const button = event.target.closest('[data-restore]');
+            if (button) updateViolationStatus(button.dataset.restore, 'dismissed', 'pending', button);
         });
     }
 
@@ -1064,386 +1429,14 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // ========== REPORTS FILTER BUTTONS ==========
-    document.querySelectorAll('.btn-filter').forEach(btn => {
-        btn.addEventListener('click', () => {
-            document.querySelectorAll('.btn-filter').forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            currentReportRange = btn.getAttribute('data-range');
-            updateReportsPage().catch(() => {
-                showToast('Could not load report data. Please try again.', 'error');
-            });
-        });
+    if (modal) modal.addEventListener('close', () => {
+        if (!modal.open) {
+            modal.classList.remove('active');
+            releaseReviewPhoto();
+        }
     });
-
-    // Export Report button
-    const exportBtn = document.getElementById('exportReportBtn');
-    if (exportBtn) {
-        exportBtn.addEventListener('click', exportReportCSV);
-    }
 });
 
-// ============================================
-// REPORTS PAGE - CHARTS & ANALYTICS
-// ============================================
-
-let trendsChart = null;
-let locationsChart = null;
-let reportsViolationsData = [];
-
-async function updateReportsPage() {
-    await fetchReportsViolations();
-    await initializeCharts();
-    displayRecentCitations();
-}
-
-async function fetchReportsViolations() {
-    try {
-        const pageSize = 1000;
-        const params = new URLSearchParams();
-
-        // Apply date range filter
-        const now = new Date();
-        let dateFrom = null;
-
-        switch (currentReportRange) {
-            case 'today':
-                dateFrom = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-                break;
-            case '7days':
-                dateFrom = new Date(now);
-                dateFrom.setDate(dateFrom.getDate() - 6);
-                break;
-            case '90days':
-                dateFrom = new Date(now);
-                dateFrom.setDate(dateFrom.getDate() - 89);
-                break;
-            default:
-                // 'custom' or no filter — show all
-                break;
-        }
-
-        if (dateFrom) {
-            params.append('date_from', formatLocalDate(dateFrom));
-        }
-
-        const allViolations = [];
-        let offset = 0;
-        let batch = [];
-
-        do {
-            params.set('limit', pageSize);
-            params.set('offset', offset);
-
-            const response = await fetch(`${API_BASE}/violations?${params}`);
-            const result = await response.json();
-
-            if (!response.ok || !result.success || !Array.isArray(result.data)) {
-                throw new Error(result.error || `Export data request failed (${response.status})`);
-            }
-
-            batch = result.data;
-            allViolations.push(...batch);
-            offset += batch.length;
-        } while (batch.length === pageSize);
-
-        reportsViolationsData = allViolations;
-        return reportsViolationsData;
-    } catch (error) {
-        console.error('Error fetching reports violations:', error);
-        reportsViolationsData = [];
-        throw error;
-    }
-
-    const locationFilter = document.getElementById('locationFilter');
-    if (locationFilter) {
-        locationFilter.addEventListener('change', (e) => {
-            currentFilters.location = e.target.value;
-            currentPage = 1;
-            fetchViolations();
-        });
-    }
-}
-
-async function initializeCharts() {
-    await initTrendsChart();
-    await initLocationsChart();
-}
-
-async function initTrendsChart() {
-    const ctx = document.getElementById('trendsChart');
-    if (!ctx) return;
-
-    try {
-        let labels = [];
-        let data = [];
-
-        if (reportsViolationsData.length > 0) {
-            // Group violations by date
-            const dateGroups = {};
-            reportsViolationsData.forEach(violation => {
-                const date = new Date(violation.violation_datetime);
-                const dateKey = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                dateGroups[dateKey] = (dateGroups[dateKey] || 0) + 1;
-            });
-
-            // Sort by date and get entries
-            const sortedEntries = Object.entries(dateGroups).sort((a, b) => {
-                return new Date(a[0] + ', 2026') - new Date(b[0] + ', 2026');
-            });
-
-            labels = sortedEntries.map(e => e[0]);
-            data = sortedEntries.map(e => e[1]);
-
-            // Limit to last 30 data points for readability
-            if (labels.length > 30) {
-                labels = labels.slice(-30);
-                data = data.slice(-30);
-            }
-        } else {
-            // Fallback: Generate sample data
-            const today = new Date();
-            for (let i = 6; i >= 0; i--) {
-                const date = new Date(today);
-                date.setDate(date.getDate() - i);
-                labels.push(date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }));
-                data.push(Math.floor(Math.random() * 10) + 2);
-            }
-        }
-
-        if (trendsChart) {
-            trendsChart.destroy();
-        }
-
-        trendsChart = new Chart(ctx, {
-            type: 'line',
-            data: {
-                labels: labels,
-                datasets: [{
-                    label: 'Violations Detected',
-                    data: data,
-                    borderColor: '#3b82f6',
-                    backgroundColor: 'rgba(59, 130, 246, 0.08)',
-                    borderWidth: 2.5,
-                    fill: true,
-                    tension: 0.4,
-                    pointBackgroundColor: '#3b82f6',
-                    pointBorderColor: '#1e293b',
-                    pointBorderWidth: 2,
-                    pointRadius: 4,
-                    pointHoverRadius: 7,
-                    pointHoverBackgroundColor: '#60a5fa',
-                    pointHoverBorderColor: '#fff'
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                interaction: {
-                    intersect: false,
-                    mode: 'index'
-                },
-                plugins: {
-                    legend: {
-                        display: false
-                    },
-                    tooltip: {
-                        backgroundColor: 'rgba(15, 23, 42, 0.95)',
-                        titleColor: '#f1f5f9',
-                        bodyColor: '#e2e8f0',
-                        borderColor: '#334155',
-                        borderWidth: 1,
-                        padding: 12,
-                        cornerRadius: 8,
-                        displayColors: false,
-                        callbacks: {
-                            title: function (items) {
-                                return items[0].label;
-                            },
-                            label: function (context) {
-                                return `${context.parsed.y} violations`;
-                            }
-                        }
-                    }
-                },
-                scales: {
-                    y: {
-                        beginAtZero: true,
-                        ticks: {
-                            color: '#334155',
-                            stepSize: 2,
-                            font: { size: 11 }
-                        },
-                        grid: {
-                            color: 'rgba(148, 163, 184, 0.08)',
-                            drawBorder: false
-                        }
-                    },
-                    x: {
-                        ticks: {
-                            color: '#334155',
-                            font: { size: 10 },
-                            maxRotation: 45,
-                            minRotation: 0
-                        },
-                        grid: { display: false }
-                    }
-                }
-            }
-        });
-    } catch (error) {
-        console.error('Error initializing trends chart:', error);
-    }
-}
-
-async function initLocationsChart() {
-    const ctx = document.getElementById('locationsChart');
-    if (!ctx) return;
-
-    try {
-        const poctoyCount = reportsViolationsData.reduce((count, violation) => {
-            const location = String(violation.camera_location || '').toLowerCase();
-            return count + (location.includes('poctoy road') ? 1 : 0);
-        }, 0);
-        const locationData = {
-            labels: ['Poctoy Road'],
-            datasets: [{
-                label: 'Poctoy Road',
-                data: [poctoyCount],
-                backgroundColor: '#3b82f6',
-                borderColor: '#1e293b',
-                borderWidth: 1,
-                borderRadius: 4,
-                barThickness: 28
-            }]
-        };
-
-        if (locationsChart) {
-            locationsChart.destroy();
-        }
-
-        locationsChart = new Chart(ctx, {
-            type: 'bar',
-            data: locationData,
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                indexAxis: 'y',
-                plugins: {
-                    legend: {
-                        display: true,
-                        position: 'top',
-                        align: 'end',
-                        labels: {
-                            color: '#334155',
-                            font: { size: 10 },
-                            padding: 12,
-                            usePointStyle: true,
-                            pointStyle: 'rectRounded'
-                        }
-                    },
-                    tooltip: {
-                        backgroundColor: 'rgba(15, 23, 42, 0.95)',
-                        titleColor: '#f1f5f9',
-                        bodyColor: '#e2e8f0',
-                        borderColor: '#334155',
-                        borderWidth: 1,
-                        padding: 12,
-                        cornerRadius: 8
-                    }
-                },
-                scales: {
-                    x: {
-                        stacked: true,
-                        ticks: {
-                            color: '#334155',
-                            font: { size: 11 }
-                        },
-                        grid: {
-                            color: 'rgba(148, 163, 184, 0.08)',
-                            drawBorder: false
-                        },
-                        title: {
-                            display: true,
-                            text: 'Poctoy Road Incidents',
-                            color: '#334155',
-                            font: { size: 11 }
-                        }
-                    },
-                    y: {
-                        stacked: true,
-                        ticks: {
-                            color: '#334155',
-                            font: { size: 11 }
-                        },
-                        grid: { display: false }
-                    }
-                }
-            }
-        });
-    } catch (error) {
-        console.error('Error initializing locations chart:', error);
-    }
-}
-
-// ========== RECENT CITATIONS TABLE ==========
-function displayRecentCitations() {
-    const tbody = document.getElementById('citationsTableBody');
-    if (!tbody) return;
-
-    const violations = reportsViolationsData.slice(0, 20); // Show latest 20
-
-    if (violations.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" class="no-data">No citations found for the selected period</td></tr>';
-        return;
-    }
-
-    tbody.innerHTML = violations.map((v, index) => {
-        const citationId = `C-${String(v.id).padStart(3, '0')}`;
-        const gate = v.camera_location || 'Unknown';
-        const violationType = (v.violation_type || 'no_helmet').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-        const date = new Date(v.violation_datetime).toLocaleDateString('en-US', {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric'
-        });
-
-        // Map status to badge class
-        let badgeClass = 'badge-pending';
-        let statusText = 'Pending';
-        switch (v.status) {
-            case 'verified':
-                badgeClass = 'badge-issued';
-                statusText = 'Issued';
-                break;
-            case 'dismissed':
-                badgeClass = 'badge-rejected';
-                statusText = 'Rejected';
-                break;
-            case 'issued':
-                badgeClass = 'badge-issued';
-                statusText = 'Issued';
-                break;
-            case 'pending':
-            default:
-                badgeClass = 'badge-pending';
-                statusText = 'Pending';
-                break;
-        }
-
-        return `
-            <tr>
-                <td><span class="citation-id" onclick="viewViolation(${v.id})">${citationId}</span></td>
-                <td>${gate}</td>
-                <td>${violationType}</td>
-                <td>${date}</td>
-                <td><span class="${badgeClass}">${statusText}</span></td>
-            </tr>
-        `;
-    }).join('');
-}
-
-// ========== CSV EXPORT ==========
 function escapeCSVCell(value) {
     let text = value === null || value === undefined ? '' : String(value);
 
@@ -1535,7 +1528,7 @@ function exportViolationCSV(violation, ltoData = null) {
     const headers = [...violationCSVHeaders];
     const row = violationToCSVRow(violation);
 
-    if (ltoData) {
+    if (ltoData && violation.plate_number && String(ltoData.plate_number).toUpperCase().replace(/[^A-Z0-9]/g, '') === violation.plate_number) {
         headers.push(
             'Registered Owner',
             'Vehicle',
@@ -1557,39 +1550,3 @@ function exportViolationCSV(violation, ltoData = null) {
     downloadCSV(`icapture_${citationId}.csv`, headers, [row]);
     showToast(`${citationId} exported successfully!`, 'success');
 }
-
-async function exportReportCSV() {
-    const exportBtn = document.getElementById('exportReportBtn');
-    const originalLabel = exportBtn?.textContent;
-
-    if (exportBtn) {
-        exportBtn.disabled = true;
-        exportBtn.textContent = 'Exporting...';
-    }
-
-    try {
-        // Refresh first so the file always matches the currently selected period.
-        await fetchReportsViolations();
-
-        if (reportsViolationsData.length === 0) {
-            showToast('No data to export for the selected period', 'info');
-            return;
-        }
-
-        const rows = reportsViolationsData.map(violationToCSVRow);
-        const today = formatLocalDate(new Date());
-        const range = currentReportRange || 'all';
-
-        downloadCSV(`icapture_report_${range}_${today}.csv`, violationCSVHeaders, rows);
-        showToast(`${rows.length} record${rows.length === 1 ? '' : 's'} exported successfully!`, 'success');
-    } catch (error) {
-        console.error('Error exporting report:', error);
-        showToast('Could not export the report. Please try again.', 'error');
-    } finally {
-        if (exportBtn) {
-            exportBtn.disabled = false;
-            exportBtn.textContent = originalLabel || 'Export Report';
-        }
-    }
-}
-

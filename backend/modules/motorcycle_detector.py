@@ -17,7 +17,10 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).parent.parent))
 
 from utils.logger import get_logger
-from config import MOTORCYCLE_GATE_CONFIG
+from utils import openvino_backend
+from utils.inference_runtime import InferenceRuntime
+from utils.performance import observe
+from config import MOTORCYCLE_GATE_CONFIG, PERFORMANCE_CONFIG
 
 logger = get_logger('motorcycle_detector')
 
@@ -127,7 +130,7 @@ def _is_above_motorcycle(helmet_box, moto_box, vertical_tolerance=0.5):
     return True
 
 
-class MotorcycleDetector:
+class MotorcycleDetector(InferenceRuntime):
     """
     Detects motorcycles in frames using a pretrained COCO YOLOv5 model.
     Acts as a gate: only allows helmet violation capture when a motorcycle
@@ -150,7 +153,7 @@ class MotorcycleDetector:
         self.overlap_threshold = (
             overlap_threshold if overlap_threshold is not None else
             self.config.get('overlap_threshold', DEFAULT_OVERLAP_IOU_THRESHOLD))
-        self.model = None
+        self._init_runtime('motorcycle', self.config.get('image_size', 640))
         self._motion_histories = {}
         self._motion_details = {}
         self._active_tracks = {}
@@ -158,6 +161,16 @@ class MotorcycleDetector:
         self._recent_motorcycles = {}
         self.error = None
         self._load_model()
+
+    def reset_camera(self, camera_id):
+        """Start a fresh tracking and motion history for this camera connection."""
+        key = camera_id or 'legacy-camera'
+        self._active_tracks.pop(key, None)
+        self._recent_motorcycles.pop(key, None)
+        for state in (self._motion_histories, self._motion_details):
+            for track in list(state):
+                if track[0] == key:
+                    del state[track]
 
     def _remember_motorcycles(self, camera_id, motorcycles):
         """Keep the latest real detections for brief detector dropouts."""
@@ -410,25 +423,49 @@ class MotorcycleDetector:
         return moving, method, len(observations), displacement
         
     def _load_model(self):
-        """Load pretrained YOLOv5s COCO model for motorcycle detection."""
-        try:
-            from ultralytics import YOLO
-            
-            # Use pretrained YOLOv5s (COCO) - detects 80 classes including motorcycle
-            path = Path(self.config['model'])
-            if not path.is_file():
-                raise FileNotFoundError(f'Missing motorcycle weights at {path}')
-            model = YOLO(str(path))
-            if model.task != 'detect' or model.names.get(MOTORCYCLE_CLASS_ID) != 'motorcycle':
-                raise ValueError('Motorcycle detector must use COCO class 3')
-            self.model = model
-            self.error = None
-            logger.info("✓ Motorcycle detector loaded (YOLOv5s COCO - pretrained)")
-            
-        except Exception as e:
-            self.error = 'Motorcycle model missing or incompatible'
-            logger.error(f"Failed to load motorcycle detection model: {e}")
-            self.model = None
+        self._start_runtime()
+
+    @staticmethod
+    def _validate_model(model):
+        if model.task != 'detect' or model.names.get(MOTORCYCLE_CLASS_ID) != 'motorcycle':
+            raise ValueError('Motorcycle detector must use COCO class 3')
+
+    def _load_accelerated(self):
+        from ultralytics import YOLO
+        path = Path(self.config['model'])
+        if not path.is_file():
+            return False
+        selected = PERFORMANCE_CONFIG.get('motorcycle_backend', 'auto')
+        if selected == 'onnx':
+            from modules.helmet_detection import limit_onnx_threads
+            target = openvino_backend.prepare_onnx(path, 'motorcycle', self.image_size)
+            limit_onnx_threads(PERFORMANCE_CONFIG.get('onnx_threads', 2))
+            backend, device, weights = 'onnxruntime-cpu', 'cpu', 'fp32'
+        elif selected in ('auto', 'openvino'):
+            target = openvino_backend.prepare_model(path, 'motorcycle', self.image_size)
+            device = openvino_backend.active_device() if target else None
+            if not device:
+                if selected == 'openvino':
+                    raise RuntimeError('Requested OpenVINO backend is unavailable')
+                return False
+            backend = 'openvino-' + openvino_backend.model_device_suffix(device)
+            weights = openvino_backend.OPENVINO_CONFIG['precision']
+        else:
+            return False
+        self._activate(YOLO(str(target), task='detect'), backend, device,
+                       accelerated=True, weights_precision=weights, artifact=target,
+                       conf=self.confidence, classes=[MOTORCYCLE_CLASS_ID])
+        return True
+
+    def _load_reference(self):
+        import torch
+        from ultralytics import YOLO
+        path = Path(self.config['model'])
+        if not path.is_file():
+            raise FileNotFoundError(f'Missing motorcycle weights at {path}')
+        device = 'cuda' if torch.cuda.is_available() else 'cpu'
+        self._activate(YOLO(str(path)), 'torch-' + device, device,
+                       conf=self.confidence, classes=[MOTORCYCLE_CLASS_ID])
     
     def detect_motorcycles(self, frame):
         """
@@ -449,13 +486,8 @@ class MotorcycleDetector:
         
         try:
             # Run inference - only detect motorcycle class (3)
-            results = self.model(
-                frame, 
-                imgsz=self.config.get('image_size', 512),
-                conf=self.confidence, 
-                classes=[MOTORCYCLE_CLASS_ID],
-                verbose=False
-            )
+            results = self._predict(frame, conf=self.confidence,
+                                    classes=[MOTORCYCLE_CLASS_ID])
             
             motorcycles = []
             for result in results:
@@ -605,6 +637,7 @@ class MotorcycleDetector:
         of requiring multiple no-helmet detections in a row.
         """
         motorcycles = self.detect_motorcycles(frame)
+        tracking_started = time.perf_counter()
         self._assign_motorcycle_tracks(camera_id, motorcycles, frame.shape, now=captured_at)
         for motorcycle in motorcycles:
             # Track sensitive detections too. They cannot authorize a record
@@ -625,6 +658,7 @@ class MotorcycleDetector:
         # Cache after motion metadata is attached so a detector dropout cannot
         # turn a stale bounding box into a fresh movement observation.
         self._remember_motorcycles(camera_id, motorcycles)
+        observe('motorcycle_tracking', (time.perf_counter() - tracking_started) * 1000, camera_id)
         return motorcycles
 
     def filter_violations_by_motorcycle(self, helmet_detections, frame,

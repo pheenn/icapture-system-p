@@ -6,18 +6,21 @@ and secure logical evidence serving.
 """
 
 from functools import wraps
-from flask import Blueprint, jsonify, request, session, send_from_directory, abort
+from flask import Blueprint, jsonify, request, session, send_from_directory, abort, Response
 from datetime import datetime
 import sys
 from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
+from config import EVIDENCE_STORAGE_CONFIG
 from modules import storage_settings
 from modules import evidence_manager
 from modules import maintenance
+from modules.citation_photos import PhotoReviewError, rider_photo
 from modules.database import get_database
 from utils.logger import get_logger
+from utils.auth import admin_required as evidence_admin_required
 
 logger = get_logger('routes_storage')
 
@@ -55,6 +58,9 @@ def get_storage_status():
             'icapture': phys_status['icapture'],
             'thresholds': phys_status['thresholds'],
             'warning_level': phys_status['warning_level'],
+            'preserve_new': EVIDENCE_STORAGE_CONFIG['preserve_all_evidence'],
+            'auto_archive': storage_settings.get_setting('auto_archive_enabled'),
+            'auto_cleanup': storage_settings.get_setting('auto_cleanup_enabled'),
             'forecast': forecast,
             'archive_on_different_volume': maintenance.is_archive_on_different_volume()
         }), 200
@@ -145,6 +151,7 @@ def trigger_cleanup():
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
+@storage_bp.route('/storage/inspect', methods=['POST'])
 @storage_bp.route('/storage/reconcile', methods=['POST'])
 @admin_required
 def trigger_reconcile():
@@ -257,7 +264,7 @@ def unreview_violation(violation_id: int):
 # ============================================
 
 @storage_bp.route('/evidence/<int:violation_id>/<string:image_type>', methods=['GET'])
-@admin_required
+@evidence_admin_required
 def serve_evidence_file(violation_id: int, image_type: str):
     """
     Secure logical evidence serving route.
@@ -265,6 +272,18 @@ def serve_evidence_file(violation_id: int, image_type: str):
     validating allowed storage roots and preventing path traversal.
     All evidence requires admin authentication.
     """
+    if image_type in ('rider', 'face'):
+        try:
+            slot = None
+            if 'view' in request.args:
+                slot = request.args.get('view', type=int)
+                if slot is None or slot < 1:
+                    abort(404)
+            data, digest = rider_photo(violation_id, slot)
+        except PhotoReviewError:
+            abort(404)
+        return Response(data, mimetype='image/jpeg', headers={
+            'X-Photo-SHA256': digest, 'Cache-Control': 'private, no-store'})
     resolved_path, status, error_reason = evidence_manager.resolve_evidence_file(violation_id, image_type)
 
     if error_reason:

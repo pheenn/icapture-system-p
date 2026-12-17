@@ -4,10 +4,15 @@ import hashlib
 from pathlib import Path
 import shutil
 import tempfile
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 
 ROOT = Path(__file__).resolve().parent
+PLATE = (
+    'https://huggingface.co/gkes-lab/motorcycle-license-plate-detection/resolve/'
+    'a1e5640d6cd1e64c2aa2835016dd7f8e6a2e0525/yolov8_best_plate_detector.pt',
+    'efbf06004afba6e4be92416ba1c4d79c73da2c0cf2b4b8b87ccc885142b605f7',
+)
 HELMET = (
     'https://huggingface.co/Smolry/Helmet-classifer/resolve/'
     '91e498a0a6bf2972ec52c36fc5ed0724341bc461/helmet.onnx',
@@ -19,6 +24,31 @@ BIKE = (
 )
 
 
+def download(url, output):
+    # Some connections time out on the 170 MiB language bundle. Request
+    # bounded sections when possible and verify the whole archive below.
+    if not (url.startswith('https:') and '/tesseract-' in url):
+        with urlopen(url, timeout=180) as source:
+            shutil.copyfileobj(source, output)
+        return
+    chunk = 4 * 1024 * 1024
+    while True:
+        start = output.tell()
+        req = Request(url, headers={'Range': f'bytes={start}-{start + chunk - 1}'})
+        with urlopen(req, timeout=180) as source:
+            if source.status == 200 and start == 0:
+                shutil.copyfileobj(source, output)
+                return
+            span, total = source.headers.get('Content-Range', '').split('/')
+            if not span.startswith(f'bytes {start}-'):
+                raise ValueError('Unexpected Tesseract download range')
+            shutil.copyfileobj(source, output)
+            if output.tell() == int(total):
+                return
+            if output.tell() <= start:
+                raise OSError('Empty Tesseract download')
+
+
 def fetch_checked(url, expected, dest):
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
@@ -27,8 +57,8 @@ def fetch_checked(url, expected, dest):
         raise FileExistsError(f'Refusing to overwrite different weights at {dest}')
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         downloaded = Path(tmp) / 'weights'
-        with urlopen(url, timeout=120) as source, downloaded.open('wb') as output:
-            shutil.copyfileobj(source, output)
+        with downloaded.open('wb') as output:
+            download(url, output)
         if hashlib.sha256(downloaded.read_bytes()).hexdigest() != expected:
             raise ValueError('Model checksum mismatch')
         downloaded.rename(dest)
@@ -64,15 +94,19 @@ def single_frame_export(source, dest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--motorcycle-only', action='store_true')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--motorcycle-only', action='store_true')
+    group.add_argument('--plate-only', action='store_true', help='Install just plate YOLO and Tesseract')
+    group.add_argument('--without-plate', action='store_true', help='Helmet and motorcycle models only')
     parser.add_argument('--from-dir', type=Path, help='Use previously downloaded original files')
     args = parser.parse_args()
 
     def source(name, spec):
         return (args.from_dir.resolve() / name).as_uri() if args.from_dir else spec[0]
 
-    fetch_checked(source('yolov5su.pt', BIKE), BIKE[1], ROOT / 'yolov5su.pt')
-    if not args.motorcycle_only:
+    if not args.plate_only:
+        fetch_checked(source('yolov5su.pt', BIKE), BIKE[1], ROOT / 'yolov5su.pt')
+    if not args.motorcycle_only and not args.plate_only:
         target = ROOT / 'models' / 'helmet' / 'helmet.onnx'
         target.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
@@ -81,7 +115,10 @@ def main():
             fetch_checked(source('helmet.onnx', HELMET), HELMET[1], original)
             single_frame_export(original, converted)
             fetch_checked(converted.as_uri(), hashlib.sha256(converted.read_bytes()).hexdigest(), target)
-    print('Local models installed. Existing custom best.pt takes priority.')
+    if not args.motorcycle_only and not args.without_plate:
+        from setup_plate import install
+        install(source('yolov8_best_plate_detector.pt', PLATE), PLATE[1], fetch_checked, args.from_dir)
+    print('Local model setup complete.')
 
 
 if __name__ == '__main__':

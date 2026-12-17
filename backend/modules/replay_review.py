@@ -1,4 +1,4 @@
-"""Render only observed samples. Keep the selected evidence frame tied to its boxes."""
+"""Export tracked video and clean rider evidence from measured source frames."""
 from contextlib import contextmanager, ExitStack
 from html import escape
 import json
@@ -7,6 +7,9 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 import cv2
+
+from modules.display_tracker import DisplayTimeline
+from modules.rider_photos import write_review_photos
 
 
 # OpenCV uses BGR.
@@ -20,16 +23,19 @@ LABELS = {
 INK = (36, 25, 12)
 
 
-def annotate(pair, boxes, status):
-    image = pair.wide_frame.copy()
+def draw_boxes(frame, boxes):
+    """Draw on a copy so model inputs, optical flow and saved evidence stay clean."""
+    image = frame.copy()
     height, width = image.shape[:2]
     scale = max(.45, min(width / 1500, height / 950))
     pen = max(1, round(scale * 2))
     font = cv2.FONT_HERSHEY_SIMPLEX
     for box in boxes:
         name, color = LABELS[box['class_name']]
-        label = f"{name} {box['confidence']:.0%}"
-        x, y, right, bottom = box['bbox']
+        label = name
+        if box.get('measured', True) and box['class_name'] != 'checking':
+            label += f" {box['confidence']:.0%}"
+        x, y, right, bottom = (round(value) for value in box['bbox'])
         cv2.rectangle(image, (x, y), (right, bottom), INK, pen + 4)
         cv2.rectangle(image, (x, y), (right, bottom), color, pen + 1)
         (tw, th), baseline = cv2.getTextSize(label, font, scale, pen)
@@ -37,7 +43,15 @@ def annotate(pair, boxes, status):
         top = max(0, y - th - baseline - 10)
         cv2.rectangle(image, (left, top), (left + tw + 12, top + th + baseline + 10), color, -1)
         cv2.putText(image, label, (left + 6, top + th + 5), font, scale, INK, pen, cv2.LINE_AA)
+    return image
 
+
+def annotate(pair, boxes, status):
+    image = draw_boxes(pair.wide_frame, boxes)
+    height, width = image.shape[:2]
+    scale = max(.45, min(width / 1500, height / 950))
+    pen = max(1, round(scale * 2))
+    font = cv2.FONT_HERSHEY_SIMPLEX
     caption = f'iCapture   /   {pair.timestamp:.3f} s   /   {status}'
     bar = round(54 * scale) + 12
     image = cv2.copyMakeBorder(image, 0, bar, 0, 0, cv2.BORDER_CONSTANT, value=INK)
@@ -70,9 +84,14 @@ class Review:
         self.resources = resources
         self.encoder = None
         self.photos = 0
+        self.timeline = DisplayTimeline()
 
-    def sample(self, pair, decision, fps):
-        frame = annotate(pair, decision.overlays, decision.reason)
+    def observe(self, pair, stage, observations):
+        self.timeline.observe(pair.wide_frame, pair.camera_info['sequence'], pair.timestamp, stage, observations)
+
+    def write_frame(self, pair, fps):
+        boxes = self.timeline.advance(pair.wide_frame, pair.camera_info['sequence'], pair.timestamp)
+        frame = annotate(pair, boxes, 'Tracked preview')
         if self.encoder is None:
             try:
                 from imageio_ffmpeg import get_ffmpeg_exe
@@ -87,25 +106,30 @@ class Review:
                 '-movflags', '+faststart', str(self.folder / 'review.mp4'),
             ], stdin=subprocess.PIPE))
         self.encoder.stdin.write(frame.tobytes())
-        for evidence, head in decision.alerts:
-            bike = head['motorcycle_match']['matched_motorcycle']
-            image = annotate(evidence, [bike, head], 'Flagged for review')
-            ok, encoded = cv2.imencode('.jpg', image)
-            if not ok:
-                raise RuntimeError('Failed to encode the alert image')
-            self.photos += 1
-            (self.folder / f'alert-{self.photos:03d}.jpg').write_bytes(encoded.tobytes())
+
+    def save_evidence(self, evidence, head):
+        self.photos += 1
+        return write_review_photos(self.folder, f'alert-{self.photos:03d}', evidence, head)
 
     def save_report(self, report):
         (self.folder / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
         alerts = report['alerts']
         cards = []
-        for i, alert in enumerate(alerts, 1):
-            src = f'alert-{i:03d}.jpg'
+        for alert in alerts:
             name = LABELS[alert['type']][0]
-            cards.append(f'''<article><a href="{src}"><img src="{src}" alt="Open alert {i}"></a>
-                <h3>{name} · {alert['confidence']:.1%}</h3>
-                <p>Image at {alert['evidence_seconds']:.3f} s · Alert at {alert['confirmed_seconds']:.3f} s</p>
+            links = []
+            for n, photo in enumerate(alert['photos'], 1):
+                label = 'Nearby frame' if photo.get('context_only') else f'Photo {n}'
+                if photo.get('selected_for_clarity'):
+                    label = 'Selected for clarity'
+                elif photo.get('original_detection'):
+                    label = 'Original detection'
+                image = escape(photo['image'])
+                links.append(f'<a href="{image}"><img src="{image}" alt="{label}">'
+                             f'{label} · {photo["evidence_seconds"]:.2f} s</a>')
+            views = ''.join(links)
+            cards.append(f'''<article><h3>{name} · {alert['confidence']:.1%}</h3>{views}
+                <p>Flagged at {alert['confirmed_seconds']:.3f} s</p>
                 <small>Track {escape(alert['track'])}</small></article>''')
         template = Path(__file__).with_name('review.html').read_text(encoding='utf-8')
         html = template.format(

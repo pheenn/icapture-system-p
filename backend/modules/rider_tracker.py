@@ -2,7 +2,8 @@
 
 import threading
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
+from math import hypot
 
 import numpy as np
 
@@ -16,6 +17,11 @@ class RiderTracker:
         self._tracks = defaultdict(dict)
         self._next_id = 1
         self._lock = threading.Lock()
+
+    def reset_camera(self, camera_id):
+        """Discard a disconnected camera's tracks and keep IDs unique on reconnect."""
+        with self._lock:
+            self._tracks.pop(camera_id or 'legacy-camera', None)
 
     @staticmethod
     def _tracking_bbox(detection, frame_shape):
@@ -40,6 +46,19 @@ class RiderTracker:
             width * height,
         )
 
+    @staticmethod
+    def _continues_at_edge(track, raw, now):
+        """Check motion in image coordinates when a clipped bike box changes shape."""
+        dt = now - track['updated_at']
+        if not 0 < dt <= .6 or track['velocity'] is None:
+            return False
+        x, y, area = track['raw']
+        dx, dy = raw[0] - x, raw[1] - y
+        vx, vy = track['velocity']
+        scale = area ** .5
+        return (.45 <= raw[2] / area <= 2.4 and hypot(dx, dy) <= 2.5 * scale
+                and hypot(dx - vx * dt, dy - vy * dt) <= .85 * scale)
+
     def assign(self, camera_id, detections, frame_shape, now=None):
         """Mutate detections with distinct stable ``tracking_id`` values."""
         if not detections:
@@ -58,6 +77,8 @@ class RiderTracker:
                 del tracks[track_id]
 
             available_tracks = set(tracks)
+            bike_counts = Counter((d.get('motorcycle_match') or {}).get(
+                'matched_motorcycle', {}).get('_track_id') for d in detections)
             # Assign larger/clearer boxes first when several riders coexist.
             ordered = sorted(
                 detections,
@@ -67,8 +88,9 @@ class RiderTracker:
 
             for detection in ordered:
                 bbox = self._tracking_bbox(detection, frame_shape)
-                bike_id = detection.get('motorcycle_match', {}).get(
-                    'matched_motorcycle', {}).get('_track_id')
+                bike = (detection.get('motorcycle_match') or {}).get('matched_motorcycle', {})
+                bike_id = bike.get('_track_id')
+                raw = self._box_properties(detection['bbox'])
                 center_x, center_y, area = self._box_properties(bbox)
                 best_id = None
                 best_distance = float('inf')
@@ -87,17 +109,35 @@ class RiderTracker:
                         best_id = track_id
                         best_distance = distance
 
+                # Near the image boundary the motorcycle may lose a wheel or
+                # half its width. Only bridge a single unambiguous head on the
+                # same motorcycle. Never collapse a driver and passenger.
+                if best_id is None and bike_id is not None and bike_counts[bike_id] == 1:
+                    x, y, right, bottom = bike['bbox']
+                    h, w = frame_shape[:2]
+                    if min(x/w, y/h, 1-right/w, 1-bottom/h) <= .02:
+                        same = [tid for tid in tracks if tracks[tid]['bike_id'] == bike_id]
+                        if len(same) == 1 and self._continues_at_edge(tracks[same[0]], raw, now):
+                            best_id = same[0]
+
+                velocity = None
                 if best_id is None:
                     best_id = f"{camera_key}:R{self._next_id}"
                     self._next_id += 1
                 else:
                     available_tracks.remove(best_id)
+                    prior = tracks[best_id]
+                    gap = now - prior['updated_at']
+                    if 0 < gap <= .6:
+                        velocity = tuple((raw[i] - prior['raw'][i]) / gap for i in (0, 1))
 
                 tracks[best_id] = {
                     'center': (center_x, center_y),
                     'area': area,
                     'updated_at': now,
                     'bike_id': bike_id,
+                    'raw': raw,
+                    'velocity': velocity,
                 }
                 detection['tracking_id'] = best_id
 

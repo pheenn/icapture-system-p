@@ -92,18 +92,20 @@ class Phase1AuthorizationTests(unittest.TestCase):
     def test_status_update_accepts_admin_with_valid_csrf(self):
         self.login_session()
         database = Mock()
-        database.update_violation_status.return_value = True
+        database.get_violation_by_id.return_value = {"id": 1, "status": "pending"}
+        database.update_violation.return_value = True
         with patch("routes.violations.get_database", return_value=database):
             response = self.client.put(
                 "/api/violations/1",
-                json={"status": "verified"},
+                json={"status": "dismissed"},
                 headers={"X-CSRF-Token": "test-csrf"},
             )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json(), {
             "success": True, "message": "Violation updated"
         })
-        database.update_violation_status.assert_called_once_with(1, "verified", None)
+        database.update_violation.assert_called_once_with(
+            1, previous_status="pending", admin_user="test-admin", status="dismissed", notes=None)
 
     def test_session_check_issues_csrf_token_for_authenticated_admin(self):
         self.login_session(csrf="known-token")

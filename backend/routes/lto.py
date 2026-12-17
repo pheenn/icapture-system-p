@@ -14,18 +14,31 @@ from utils.auth import admin_required, csrf_protect
 logger = get_logger('lto_routes')
 lto_bp = Blueprint('lto', __name__, url_prefix='/api/lto')
 
-@lto_bp.route('/lookup/<plate_number>', methods=['GET'])
-def lookup_vehicle(plate_number):
+@lto_bp.post('/violations/<int:violation_id>/lookup')
+@admin_required
+@csrf_protect
+def lookup_vehicle(violation_id):
     """
     Look up vehicle information from LTO database
     Returns: owner info, registration status, document completeness
     """
     try:
         db = get_database()
+        violation = db.get_violation_by_id(violation_id)
+        if not violation:
+            return jsonify(success=False, error='Violation not found'), 404
+        plate_number = violation.get('plate_number')
+        if (not plate_number or (not violation.get('plate_confirmed_at')
+                and violation.get('status') not in ('verified', 'issued'))):
+            return jsonify(success=False, error='Confirm the plate before looking up an owner.'), 409
+        if (request.get_json(silent=True) or {}).get('confirmed_plate') != plate_number:
+            return jsonify(success=False, error='Reopen the incident to check its current plate.'), 409
         normalized_plate = re.sub(
             r'[^A-Z0-9]', '', str(plate_number or '').upper())
         
-        # Use the enhanced view
+        if not db.execute_query("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() "
+                                "AND table_name='lto_owner_lookup'", fetch_mode='one'):
+            return jsonify(success=False, error='The simulated LTO database is unavailable.'), 503
         query = """
             SELECT 
                 plate_number,
@@ -56,6 +69,16 @@ def lookup_vehicle(plate_number):
         result = db.execute_query(
             query, {'plate': normalized_plate}, fetch_mode='one')
 
+        owner = result or {}
+        changed = db.execute_query(
+            """UPDATE violations SET lto_owner_name=:owner, lto_lookup_status=:lookup,
+               lto_document_status=:docs, lto_has_unpaid_fines=:unpaid
+               WHERE id=:id AND plate_number=:plate""",
+            dict(id=violation_id, plate=plate_number, owner=owner.get('owner_name'),
+                 lookup='found' if result else 'not_found', docs=owner.get('document_status'),
+                 unpaid=bool((owner.get('total_unpaid_fines') or 0) > 0)), fetch_mode='none')
+        if not changed:
+            return jsonify(success=False, error='The plate has changed. Reopen the incident.'), 409
         if result:
             return jsonify({
                 'success': True,
@@ -70,11 +93,8 @@ def lookup_vehicle(plate_number):
             })
             
     except Exception as e:
-        logger.error(f"Error looking up LTO vehicle {plate_number}: {e}")
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
+        logger.warning('Simulated lookup unavailable for incident %s (%s)', violation_id, type(e).__name__)
+        return jsonify(success=False, error='Simulated LTO lookup unavailable.'), 503
 
 
 @lto_bp.route('/notifications/<int:violation_id>', methods=['GET'])

@@ -26,15 +26,17 @@ footer {{ font-size:.9em; margin:26px 0 }}
 <header><b>iCapture</b> Helmet review <a href="report.json">View JSON report</a></header>
 <main>
 <h1>{title}</h1>
-<p>{samples} frames analyzed · {speed} samples per second of processing time</p>
+<p>{samples} detector samples · {speed} samples per second of processing time</p>
 <video controls playsinline preload="auto" src="review.mp4"></video>
 <div class="legend">
-<span style="--key:#3298e4">Motorcycle</span><span style="--key:#159566">Helmet</span>
-<span style="--key:#e3af16">Checking</span><span style="--key:#ee514a">Review</span>
+<span style="--key:#40b4ff">Motorcycle</span><span style="--key:#51e18e">Helmet</span>
+<span style="--key:#ffd140">Checking</span><span style="--key:#ff504c">No helmet</span>
+<span style="--key:#ff8c48">Improper helmet</span>
 </div>
 <h2>Selected alert images</h2>
+<p>Detection photos show the motorcycle at left and the rider’s head at right. Nearby frames are for comparison only. Open a photo to inspect it at full size.</p>
 <section>{cards}</section>
 <p>Check each rider yourself. The scores describe individual head predictions. The system can miss riders or misread a helmet.</p>
 </main>
-<footer>Private local replay · Sampled frames only · Times refer to the source video <a href="review.mp4">Open MP4</a></footer>
+<footer>Source-speed replay · Boxes follow riders between detector samples <a href="review.mp4">Open MP4</a></footer>
 </html>

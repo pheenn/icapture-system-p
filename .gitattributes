@@ -1,4 +1,2 @@
-.artifacts/video_review/11111111.mp4 filter=lfs diff=lfs merge=lfs -text
-
 *.pdf binary
 *.bat text eol=crlf

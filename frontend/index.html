@@ -6,265 +6,324 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>iCapture - Smart Monitoring</title>
     <link rel="stylesheet" href="css/style.css">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <link rel="stylesheet" href="css/civic.css">
+    <link rel="stylesheet" href="css/rider_gallery.css">
+    <link rel="icon" href="img/camera-mark.webp">
 </head>
 
 <body>
-    <!-- Sidebar Navigation -->
-    <aside class="sidebar">
-        <div class="sidebar-header">
-            <div class="logo-container">
-                <div class="logo-icon">
-                    <img src="img/icapture-logo.png" alt="iCapture camera logo" class="brand-logo-image">
-                </div>
-                <div class="logo-text">
-                    <h2>iCapture</h2>
-                    <p>A Smart Monitoring System for No Contact Apprehension for Land Transportation Office Odiongan Branch</p>
-                </div>
-            </div>
-        </div>
-
-        <nav class="sidebar-nav">
-            <a href="#" class="nav-link active" data-page="dashboard">
-                <span class="nav-label">Dashboard</span>
-            </a>
-            <a href="#" class="nav-link" data-page="cameras">
-                <span class="nav-label">Cameras</span>
-            </a>
-            <a href="#" class="nav-link" data-page="violations">
-                <span class="nav-label">Violations</span>
-                <span class="nav-notification-badge" id="violationsNavBadge" aria-label="Unseen violations" aria-live="polite" hidden>0</span>
-            </a>
-            <a href="#" class="nav-link" data-page="reports">
-                <span class="nav-label">Reports</span>
-            </a>
-            <a href="#" class="nav-link" data-page="storage">
-                <span class="nav-label">Storage</span>
-            </a>
-            <a href="#" class="nav-link" data-page="settings">
-                <span class="nav-label">Settings</span>
-            </a>
+    <a class="skip-link" href="#workspace-title">Skip to workspace</a>
+    <svg class="icon-defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+        <symbol id="ic-dashboard" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/></symbol>
+        <symbol id="ic-cameras" viewBox="0 0 24 24"><rect x="2.5" y="5.5" width="13" height="13" rx="2"/><path d="m15.5 10 6-3v10l-6-3"/></symbol>
+        <symbol id="ic-footage" viewBox="0 0 24 24"><rect x="3" y="3.5" width="18" height="17" rx="2"/><path d="m10 9 5 3-5 3zM3 7h18"/></symbol>
+        <symbol id="ic-violations" viewBox="0 0 24 24"><path d="m12 3 8 3v5c0 5-4 8-8 10-4-2-8-5-8-10V6zM12 8v5m0 3h.01"/></symbol>
+        <symbol id="ic-reports" viewBox="0 0 24 24"><path d="M4 3v17h17M8 15v-4m5 4V6m5 9v-7"/></symbol>
+        <symbol id="ic-storage" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 4 16 4 16 0V6M4 12c0 4 16 4 16 0"/></symbol>
+        <symbol id="ic-settings" viewBox="0 0 24 24"><path d="M4 6h8m4 0h4M4 12h2m4 0h10M4 18h10m4 0h2"/><circle cx="14" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></symbol>
+        <symbol id="ic-activity" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+        <symbol id="ic-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+        <symbol id="ic-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+        <symbol id="ic-upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></symbol>
+        <symbol id="ic-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+        <symbol id="ic-date" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></symbol>
+        <symbol id="ic-exit" viewBox="0 0 24 24"><path d="M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5"/></symbol>
+        <symbol id="ic-bell" viewBox="0 0 24 24"><path d="M5 15c2-2 2-4 2-7a5 5 0 0 1 10 0c0 3 0 5 2 7l1 2H4zm5 5h4"/></symbol>
+        <symbol id="ic-pin" viewBox="0 0 24 24"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0z"/><circle cx="12" cy="10" r="2"/></symbol>
+        <symbol id="ic-film" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16m10-16v16M3 9h4m10 0h4M3 15h4m10 0h4"/></symbol>
+        <symbol id="ic-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 3"/></symbol>
+        <symbol id="ic-layers" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM3 12l9 5 9-5m-18 4 9 5 9-5"/></symbol>
+    </svg>
+    <aside class="sidebar" id="navigation">
+        <a class="brand" href="#dashboard"><img src="img/camera-mark.webp" alt=""><span>iCapture<small>Traffic monitoring</small></span></a>
+        <nav class="sidebar-nav" aria-label="Main navigation">
+            <p class="nav-group">Monitoring</p>
+            <a href="#dashboard" class="nav-link" data-page="dashboard"><svg class="icon" aria-hidden="true" focusable="false"><use href="#ic-dashboard"></use></svg><span>Dashboard</span></a>
+            <a href="#cameras" class="nav-link" data-page="cameras"><svg class="icon" aria-hidden="true" focusable="false"><use href="#ic-cameras"></use></svg><span>Cameras</span></a>
+            <a href="#footage" class="nav-link" data-page="footage"><svg class="icon" aria-hidden="true" focusable="false"><use href="#ic-footage"></use></svg><span>Footage tests</span></a>
+            <a href="#violations" class="nav-link" data-page="violations"><svg class="icon" aria-hidden="true" focusable="false"><use href="#ic-violations"></use></svg><span>Violations</span><span class="nav-notification-badge" id="violationsNavBadge" aria-label="Unseen violations" hidden></span></a>
+            <p class="nav-group">Administration</p>
+            <a href="#reports" class="nav-link" data-page="reports"><svg class="icon" aria-hidden="true" focusable="false"><use href="#ic-reports"></use></svg><span>Reports</span></a>
+            <a href="#storage" class="nav-link" data-page="storage"><svg class="icon" aria-hidden="true" focusable="false"><use href="#ic-storage"></use></svg><span>Storage</span></a>
+            <a href="#settings" class="nav-link" data-page="settings"><svg class="icon" aria-hidden="true" focusable="false"><use href="#ic-settings"></use></svg><span>Settings</span></a>
         </nav>
-
-        <div class="sidebar-footer">
-            <div class="user-profile">
-                <div class="user-avatar" aria-hidden="true">AD</div>
-                <div class="user-info">
-                    <span class="user-name">Admin</span>
-                    <span class="user-role">Administrator</span>
-                </div>
-            </div>
-            <a href="#" id="adminLogoutBtn" class="logout-link">Logout</a>
-        </div>
+        <div class="sidebar-footer"><div class="user-profile"><span class="user-avatar">AD</span><span class="user-info"><strong class="user-name">Admin</strong><small>Administrator</small></span><button id="adminLogoutBtn" class="sign-out" aria-label="Sign out" title="Sign out"><svg class="icon" aria-hidden="true" focusable="false"><use href="#ic-exit"></use></svg></button></div></div>
     </aside>
-
-    <!-- Main Content -->
+    <button class="nav-scrim" aria-label="Close navigation" hidden></button>
     <main class="main-content">
-        <!-- Top Header -->
         <header class="top-header">
-            <div class="header-left">
-                <button class="mobile-menu-btn" id="mobileMenuBtn" type="button" aria-label="Open navigation" aria-expanded="false">☰</button>
-                <h1 class="page-title">Dashboard</h1>
-            </div>
-            <div class="header-right">
-                <div class="header-item">
-                    <span class="datetime" id="currentDateTime"></span>
-                </div>
-                <button class="header-icon-btn" id="notificationBell" type="button" aria-label="Enable notifications" title="Enable notifications">🔔</button>
-            </div>
+            <div class="breadcrumbs"><button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Open navigation" aria-controls="navigation" aria-expanded="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#ic-menu"></use></svg></button><span>Workspace</span><b aria-hidden="true">/</b><strong id="crumb">Dashboard</strong></div>
+            <div class="header-right"><svg class="icon" aria-hidden="true" focusable="false"><use href="#ic-date"></use></svg><span id="currentDateTime"></span></div>
         </header>
-
-        <!-- Dashboard Page -->
+        <div class="workspace-heading"><div><h1 id="workspace-title" tabindex="-1">Monitoring overview</h1><p id="workspace-description">Camera activity and helmet alerts across your monitoring sites.</p></div><div id="overviewActions" class="actions"><a class="button quiet" href="#footage"><svg class="icon" aria-hidden="true" focusable="false"><use href="#ic-film"></use></svg>Test with footage</a><a class="button primary" href="#cameras" id="overviewAdd"><svg class="icon" aria-hidden="true" focusable="false"><use href="#ic-plus"></use></svg>Add camera</a></div></div>
         <div class="page-content active" id="dashboard-page">
-            <!-- Camera Feeds -->
-            <section class="section dashboard-camera-section">
-                <div class="detection-state" id="detectionState" role="status">Checking helmet detection…</div>
-                <div id="dashboardCameraPairs" class="camera-pairs-grid"><p class="no-data">Loading camera pairs…</p></div>
+            <div class="metric-grid">
+                <article class="metric"><div class="metric-top"><span>Connected cameras</span><i class="metric-icon cameras"><svg class="icon" aria-hidden="true" focusable="false"><use href="#ic-cameras"></use></svg></i></div><strong id="cameraCount">—</strong><small id="cameraNote">Checking camera feeds</small></article>
+                <article class="metric"><div class="metric-top"><span>Helmet detection</span><i class="metric-icon activity"><svg class="icon" aria-hidden="true" focusable="false"><use href="#ic-activity"></use></svg></i></div><strong id="modelState">—</strong><small id="modelNote">Checking local detectors</small></article>
+                <article class="metric"><div class="metric-top"><span>Pending review</span><i class="metric-icon violations"><svg class="icon" aria-hidden="true" focusable="false"><use href="#ic-violations"></use></svg></i></div><strong id="pendingCount">—</strong><small id="pendingNote">Live incident queue</small></article>
+            </div>
+            <section class="panel feeds-panel"><header class="panel-head"><h2>Camera feeds</h2><a href="#cameras">Manage cameras <svg class="icon" aria-hidden="true" focusable="false"><use href="#ic-arrow"></use></svg></a></header>
+                <section class="replay-test" id="replayTest" aria-labelledby="replayHeading">
+                    <div class="replay-top">
+                        <h3 id="replayHeading"><svg class="icon" aria-hidden="true"><use href="#ic-film"></use></svg>Replay Test</h3>
+                        <div class="replay-modes" role="group" aria-label="Replay mode">
+                            <button type="button" id="replaySingle" aria-pressed="true">Single Camera</button>
+                            <button type="button" id="replayDual" aria-pressed="false" aria-controls="dualSetup" disabled>Dual Camera</button>
+                        </div>
+                        <a id="replayHistory" class="text-link" href="#footage">Test history <svg class="icon" aria-hidden="true"><use href="#ic-arrow"></use></svg></a>
+                    </div>
+                    <div id="dualSetup" hidden>
+                        <p id="syncGuide">Choose two recordings of the same pass. Mark the same moment in both videos, or use a shared sound to find it.</p>
+                        <div class="replay-pair">
+                            <section class="replay-source" aria-labelledby="helmetHeading">
+                                <h4 id="helmetHeading"><span>1</span> Helmet detection</h4>
+                                <div class="replay-pick">
+                                    <strong id="helmetFilename">No video selected</strong>
+                                    <input id="helmetInput" type="file" hidden accept=".mp4,.m4v,.mov,.avi,.mkv,.webm" aria-label="Helmet video">
+                                    <button id="chooseHelmet" class="button quiet" type="button" aria-label="Choose helmet video">Choose Video</button>
+                                </div>
+                                <video id="helmetClip" aria-label="Find the sync event in the helmet video" controls muted playsinline preload="metadata" hidden></video>
+                                <p id="helmetPreviewNote" hidden></p>
+                                <div class="replay-mark">
+                                    <label for="helmetTime">Sync time</label>
+                                    <input id="helmetTime" type="text" placeholder="0:00.000" autocomplete="off" maxlength="16" aria-label="Helmet sync time" aria-describedby="syncFormat helmetTimeError">
+                                    <button id="markHelmet" type="button" class="text-button" hidden>Use current time</button>
+                                </div>
+                                <p id="helmetTimeError" class="sync-error" hidden></p>
+                            </section>
+                            <section class="replay-source" aria-labelledby="plateHeading">
+                                <h4 id="plateHeading"><span>2</span> License plate</h4>
+                                <div class="replay-pick">
+                                    <strong id="plateFilename">No video selected</strong>
+                                    <input id="plateInput" type="file" hidden accept=".mp4,.m4v,.mov,.avi,.mkv,.webm" aria-label="Plate video">
+                                    <button id="choosePlate" class="button quiet" type="button" aria-label="Choose plate video">Choose Video</button>
+                                </div>
+                                <video id="plateClip" aria-label="Find the sync event in the plate video" controls muted playsinline preload="metadata" hidden></video>
+                                <p id="platePreviewNote" hidden></p>
+                                <div class="replay-mark">
+                                    <label for="plateTime">Sync time</label>
+                                    <input id="plateTime" type="text" placeholder="0:00.000" autocomplete="off" maxlength="16" aria-label="Plate sync time" aria-describedby="syncFormat plateTimeError">
+                                    <button id="markPlate" type="button" class="text-button" hidden>Use current time</button>
+                                </div>
+                                <p id="plateTimeError" class="sync-error" hidden></p>
+                            </section>
+                        </div>
+                        <div class="replay-sync">
+                            <button type="button" id="autoSync" class="button quiet" disabled>
+                                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-16v20m5-15v10m4-7v4"/></svg>
+                                Auto-sync by sound
+                            </button>
+                            <p id="syncFormat">Enter seconds or minutes and seconds, like 8.5 or 0:08.500. Sound matching checks the first 3 minutes.</p>
+                        </div>
+                    </div>
+                    <div class="replay-controls">
+                        <div class="replay-file" id="singleFile">
+                            <strong id="replayFilename">Checking video…</strong>
+                            <button class="text-button" type="button" id="replayDefault" hidden>Use road.mp4</button>
+                        </div>
+                        <input type="file" id="replayInput" hidden aria-label="Replay video" accept=".mp4,.m4v,.mov,.avi,.mkv,.webm">
+                        <button class="button quiet" type="button" id="chooseReplay" aria-describedby="replayHint" disabled>Choose Video</button>
+                        <div id="syncSummary" class="replay-file" role="status" hidden></div>
+                        <button class="button primary" type="button" id="startReplay" disabled>
+                            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" stroke="none" d="M5 2.8v14.4L17 10z"/></svg>Start Replay
+                        </button>
+                        <button class="button danger" type="button" id="stopReplay" hidden>Stop Replay</button>
+                    </div>
+                    <p id="replayHint">Plays once at the recorded speed. Alerts go only to test history.</p>
+                    <div id="replayScreen" hidden>
+                        <div class="replay-screen">
+                            <img id="replayPreview" alt="Live replay with motorcycle and helmet classifications">
+                            <span id="replayLabel">TEST CAMERA</span>
+                        </div>
+                        <div class="replay-screen" id="plateScreen" hidden>
+                            <img id="platePreview" alt="Synchronized plate camera replay">
+                            <span>2 · LICENSE PLATE</span>
+                        </div>
+                    </div>
+                    <div class="replay-result">
+                        <span id="replayStatus" role="status"></span>
+                        <span id="replayTime"></span>
+                    </div>
+                    <progress id="replayProgress" hidden aria-label="Replay progress"></progress>
+                    <p id="replayError" role="alert" hidden></p>
+                </section>
+                <div id="dashboardCameraPairs"><p class="empty-line">Loading cameras…</p></div>
+                <div id="detectionState" class="health-line" role="status">Checking monitoring status…</div>
             </section>
-
-            <!-- Alerts & Live Detections -->
-            <section class="section">
-                <h2 class="section-title">Alerts & Live Detections</h2>
-
-                <div class="alerts-table-container">
-                    <table class="alerts-table">
-                        <thead>
-                            <tr>
-                                <th>TIMESTAMP</th>
-                                <th>PLATE NUMBER</th>
-                                <th>VIOLATION</th>
-                                <th>CAMERA</th>
-                            </tr>
-                        </thead>
-                        <tbody id="alertsTableBody">
-                            <tr>
-                                <td colspan="4" class="no-data">Loading alerts...</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
+            <section class="panel"><header class="panel-head"><h2>Recent alerts</h2><a href="#violations">View violations <svg class="icon" aria-hidden="true" focusable="false"><use href="#ic-arrow"></use></svg></a></header>
+                <div class="table-wrap"><table class="alerts-table"><thead><tr><th>Detected at</th><th>Plate number</th><th>Violation</th><th>Camera</th></tr></thead><tbody id="alertsTableBody"><tr><td colspan="4" class="empty-line">Loading alerts…</td></tr></tbody></table></div>
             </section>
         </div>
-
         <!-- Camera pair management -->
         <div class="page-content" id="cameras-page">
             <section class="camera-management" aria-labelledby="cameraManagementTitle">
-                <div class="camera-management-heading"><div><h2 id="cameraManagementTitle">Camera Pair Management</h2><p>Register a main camera for helmet checks. Add a plate camera if available.</p></div><button class="btn btn-primary" id="showCameraForm">Add Camera Pair</button></div>
-                <form id="cameraForm" class="camera-pair-form" hidden>
+                <div class="camera-management-heading"><div><h2 id="cameraManagementTitle">Camera registrations</h2><p>Register a main camera for helmet checks. Add a plate camera if available.</p></div><button class="btn btn-primary" id="showCameraForm">Add camera</button></div>
+                <form id="cameraForm" aria-label="Camera registration" class="camera-pair-form" hidden>
                     <input type="hidden" id="cameraPairId">
-                    <fieldset><legend>General Information</legend><label>Camera Pair Name<input id="cameraPairName" placeholder="Eastbound" required></label><label>Pair ID<input id="cameraPairIdDisplay" value="Generated automatically" disabled></label><label>Location<input id="cameraLocation" required></label><label>Direction<select id="cameraDirection" required><option value="eastbound">Eastbound</option><option value="westbound">Westbound</option></select></label><label class="camera-active"><input id="cameraActive" type="checkbox" checked> Active</label></fieldset>
-                    <fieldset><legend>Main Camera — Helmet Detection</legend><label>Camera Name<input id="mainCameraName" required></label><label>IP Address<input id="mainCameraIp" required></label><label>Port<input id="mainCameraPort" type="number" value="8554" min="1" max="65535" required></label><label>RTSP Stream Path<input id="mainCameraPath" value="live" required></label><label>Username (optional)<input id="mainCameraUsername"></label><label>Password (optional)<input id="mainCameraPassword" type="password"></label><label>Stream Type<select id="mainCameraStream"><option value="main">Main Stream</option><option value="sub">Sub Stream</option></select></label><button class="btn btn-secondary" type="button" data-test-form-camera="main">Test Main Camera Connection</button></fieldset>
+                    <fieldset>
+                        <legend>General Information</legend>
+                        <label>Camera Pair Name<input id="cameraPairName" placeholder="Eastbound" required></label>
+                        <label>Pair ID<input id="cameraPairIdDisplay" value="Generated automatically" disabled></label>
+                        <label>Location<input id="cameraLocation" required></label>
+                        <label>Direction<select id="cameraDirection" required><option value="eastbound">Eastbound</option><option value="westbound">Westbound</option></select></label>
+                        <label class="camera-active"><input id="cameraActive" type="checkbox" checked> Active</label>
+                    </fieldset>
+                    <fieldset>
+                        <legend>Main Camera — Helmet Detection</legend>
+                        <label>Camera Name<input id="mainCameraName" required></label>
+                        <label>IP Address<input id="mainCameraIp" required></label>
+                        <label>Port<input id="mainCameraPort" type="number" value="8554" min="1" max="65535" required></label>
+                        <label>Protocol<select id="mainCameraProtocol"><option value="rtsp">RTSP</option><option value="http_mjpeg">HTTP MJPEG</option></select></label>
+                        <label>Stream Path<input id="mainCameraPath" value="live" required></label>
+                        <label>Username (optional)<input id="mainCameraUsername"></label>
+                        <label>Password (optional)<input id="mainCameraPassword" type="password"></label>
+                        <label>Stream Type<select id="mainCameraStream"><option value="main">Main Stream</option><option value="sub">Sub Stream</option></select></label>
+                        <button class="btn btn-secondary" type="button" data-test-form-camera="main">Test Main Camera Connection</button>
+                    </fieldset>
                     <label class="camera-active"><input type="checkbox" id="usePlateCamera"> Include a plate camera for OCR</label>
-                    <fieldset id="plateCameraFields" disabled hidden><legend>Plate Camera — OCR Recognition</legend><label>Camera Name<input id="plateCameraName" required></label><label>IP Address<input id="plateCameraIp" required></label><label>Port<input id="plateCameraPort" type="number" value="8554" min="1" max="65535" required></label><label>RTSP Stream Path<input id="plateCameraPath" value="live" required></label><label>Username (optional)<input id="plateCameraUsername"></label><label>Password (optional)<input id="plateCameraPassword" type="password"></label><label>Stream Type<select id="plateCameraStream"><option value="main">Main Stream</option><option value="sub">Sub Stream</option></select></label><button class="btn btn-secondary" type="button" data-test-form-camera="plate">Test Plate Camera Connection</button></fieldset>
-                    <div class="camera-form-actions"><button class="btn btn-primary">Save Camera Pair</button><button class="btn" type="button" id="cancelCameraForm">Cancel</button></div>
+                    <fieldset id="plateCameraFields" disabled hidden>
+                        <legend>Plate Camera — OCR Recognition</legend>
+                        <label>Camera Name<input id="plateCameraName" required></label>
+                        <label>IP Address<input id="plateCameraIp" required></label>
+                        <label>Port<input id="plateCameraPort" type="number" value="8554" min="1" max="65535" required></label>
+                        <label>Protocol<select id="plateCameraProtocol"><option value="rtsp">RTSP</option><option value="http_mjpeg">HTTP MJPEG</option></select></label>
+                        <label>Stream Path<input id="plateCameraPath" value="live" required></label>
+                        <label>Username (optional)<input id="plateCameraUsername"></label>
+                        <label>Password (optional)<input id="plateCameraPassword" type="password"></label>
+                        <label>Stream Type<select id="plateCameraStream"><option value="main">Main Stream</option><option value="sub">Sub Stream</option></select></label>
+                        <button class="btn btn-secondary" type="button" data-test-form-camera="plate">Test Plate Camera Connection</button>
+                    </fieldset>
+                    <p id="cameraFormFeedback" class="camera-error" role="alert" hidden></p>
+                    <div class="camera-form-actions"><button class="btn btn-primary" type="submit">Save Camera Pair</button><button class="btn" type="button" id="cancelCameraForm">Cancel</button></div>
                 </form>
                 <div id="cameraList" class="camera-list"><p>Loading camera pairs…</p></div>
             </section>
         </div>
 
+        <div class="page-content" id="footage-page">
+            <details class="panel upload-panel" id="uploadPanel">
+                <summary class="panel-head">
+                    <svg class="icon" aria-hidden="true"><use href="#ic-upload"></use></svg>
+                    Upload a recording
+                </summary>
+                <form id="footageForm">
+                    <label for="videoFile">Video file</label>
+                    <div class="upload-box" id="footageDrop">
+                        <svg class="icon" aria-hidden="true"><use href="#ic-upload"></use></svg>
+                        <div>
+                            <input id="videoFile" type="file" accept=".mp4,.m4v,.mov,.avi,.mkv,.webm" required aria-describedby="fileHint">
+                            <span class="drop-hint">or drop a video here</span>
+                            <p id="fileHint">MP4, MOV, M4V, AVI, MKV or WebM</p>
+                        </div>
+                    </div>
+                    <div class="upload-actions">
+                        <span>One main camera · Original playback speed</span>
+                        <button class="button primary" id="startFootage" disabled>
+                            Start footage test <svg class="icon" aria-hidden="true"><use href="#ic-arrow"></use></svg>
+                        </button>
+                    </div>
+                </form>
+            </details>
+            <p id="uploadFeedback" role="status"></p>
+            <section id="footageRun" class="panel run-panel" aria-labelledby="runTitle" tabindex="-1" hidden>
+                <header class="panel-head">
+                    <div><h2 id="runTitle">Footage test</h2><p id="runName"></p></div>
+                    <span class="status-pill" id="runStatus"></span>
+                </header>
+                <div class="run-body">
+                    <p id="runMessage" role="status"></p>
+                    <progress id="runProgress" aria-label="Video progress"></progress>
+                    <div class="run-previews" id="runPreviews">
+                        <figure>
+                            <figcaption>Playback</figcaption>
+                            <img id="sourcePreview" alt="Current frame of the uploaded video" hidden>
+                        </figure>
+                        <figure>
+                            <figcaption>Tracked preview</figcaption>
+                            <img id="analysisPreview" alt="Playback with motorcycle and rider head boxes" hidden>
+                        </figure>
+                    </div>
+                    <div class="review-heading">
+                        <div><h3 id="reviewHeading">Captured photos</h3><span id="runAlertCount" class="subtle"></span></div>
+                        <div class="review-switch" id="reviewSwitch" role="group" aria-label="Review format" hidden>
+                            <button id="showPhotos" type="button" aria-controls="testAlerts">Photos</button>
+                            <button id="showVideo" type="button" aria-controls="runVideo">Video</button>
+                        </div>
+                    </div>
+                    <video id="runVideo" aria-label="Annotated footage review" controls playsinline preload="metadata" hidden></video>
+                    <div id="testAlerts"></div>
+                    <details id="runDetails">
+                        <summary>Test details</summary>
+                        <dl class="run-metrics" id="runMetrics"></dl>
+                        <ul class="check-list" id="runChecks"></ul>
+                        <p class="scope-note">This test uses one recorded camera feed. Check the dashboard for live connections. Plate recognition requires a separate camera.</p>
+                    </details>
+                    <div class="actions run-actions">
+                        <button type="button" id="cancelFootage" class="button quiet" hidden>Cancel test</button>
+                        <button type="button" id="deleteFootage" class="button danger" hidden>Delete test</button>
+                    </div>
+                </div>
+            </section>
+            <section class="panel">
+                <header class="panel-head"><h2>Test history</h2><span class="subtle">Kept for 7 days</span></header>
+                <div id="footageHistory"><p class="empty-line">Loading test history…</p></div>
+            </section>
+        </div>
         <!-- Violations Page -->
         <div class="page-content" id="violations-page">
             <div class="page-header">
-                <h2 class="section-title">Helmet Violation Log</h2>
+                <h2 class="section-title" id="violationsHeading">Review queue</h2>
 
                 <div class="page-controls">
-                    <input type="text" placeholder="Search by Plate Number..." class="search-input" id="searchInput">
-                    <select class="filter-select" id="dateRangeFilter">
+                    <input type="text" placeholder="Search by Plate Number..." class="search-input" id="searchInput" aria-label="Search by plate number">
+                    <select class="filter-select" id="dateRangeFilter" aria-label="Filter by date">
                         <option value="">Date Range</option>
                         <option value="today">Today</option>
                         <option value="week">Last 7 Days</option>
                         <option value="month">Last 30 Days</option>
                     </select>
-                    <select class="filter-select" id="locationFilter">
+                    <select class="filter-select" id="locationFilter" aria-label="Filter by location">
                         <option value="">Location</option>
-                        <option value="Poctoy Road Camera">Poctoy Road</option>
                     </select>
-                    <select class="filter-select" id="statusFilter">
-                        <option value="">Status</option>
+                    <select class="filter-select" id="statusFilter" aria-label="Filter by status">
+                        <option value="">Active records</option>
                         <option value="pending">Pending Review</option>
-                        <option value="verified">Citation Issued</option>
+                        <option value="verified">Verified</option>
+                        <option value="issued">Citation issued</option>
                         <option value="dismissed">Dismissed</option>
                     </select>
                 </div>
             </div>
 
-            <div class="violations-grid" id="violationsGrid">
-                <!-- Violation cards will be inserted here -->
+            <div class="violations-grid" id="violationsGrid" aria-labelledby="violationsHeading">
+                <div class="empty-line" role="status">Loading records…</div>
             </div>
 
             <div class="pagination" id="violationsPagination">
-                <button class="btn-page" id="prevPage">←</button>
+                <button class="btn-page" id="prevPage" aria-label="Previous page">←</button>
                 <span class="page-info" id="pageInfo">Page 1</span>
-                <button class="btn-page" id="nextPage">→</button>
+                <button class="btn-page" id="nextPage" aria-label="Next page">→</button>
             </div>
         </div>
 
         <!-- Reports Page -->
-        <div class="page-content" id="reports-page">
-            <div class="page-header">
-                <h2 class="section-title">Reports &amp; Analytics</h2>
-
-                <div class="page-controls">
-                    <button class="btn-filter active" data-range="today">Today</button>
-                    <button class="btn-filter" data-range="7days">Last 7 Days</button>
-                    <button class="btn-filter" data-range="90days">Last 90 Days</button>
-                    <button class="btn-filter" data-range="custom">Custom Range</button>
-                    <button type="button" class="btn-export" id="exportReportBtn">📄 Export Report</button>
-                </div>
-            </div>
-
-            <!-- Stats Cards -->
-            <div class="stats-grid">
-                <div class="stat-card">
-                    <div class="stat-card-content">
-                        <div class="stat-label">Total Violations Today</div>
-                        <div class="stat-value-row">
-                            <span class="stat-value" id="totalViolationsToday">0</span>
-                            <span class="stat-change positive" id="violationsChange">↑ +0%</span>
-                        </div>
-                    </div>
-                    <div class="stat-icon stat-icon-blue">
-                        <span>📊</span>
-                    </div>
-                </div>
-
-                <div class="stat-card">
-                    <div class="stat-card-content">
-                        <div class="stat-label">Active Alerts</div>
-                        <div class="stat-value-row">
-                            <span class="stat-value" id="activeAlerts">0</span>
-                            <span class="stat-change negative" id="alertsChange">↓ -0%</span>
-                        </div>
-                    </div>
-                    <div class="stat-icon stat-icon-amber">
-                        <span>🔔</span>
-                    </div>
-                </div>
-
-                <div class="stat-card">
-                    <div class="stat-card-content">
-                        <div class="stat-label">Citations Issued</div>
-                        <div class="stat-value-row">
-                            <span class="stat-value" id="citationsIssued">0</span>
-                            <span class="stat-change positive" id="citationsChange">↑ +0%</span>
-                        </div>
-                    </div>
-                    <div class="stat-icon stat-icon-green">
-                        <span>📋</span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Charts -->
-            <div class="charts-grid">
-                <div class="chart-card">
-                    <h3>Violation Trends Over Time</h3>
-                    <canvas id="trendsChart"></canvas>
-                </div>
-
-                <div class="chart-card">
-                    <h3>Violations by Location</h3>
-                    <div class="chart-subtitle">Poctoy Road Incidents</div>
-                    <canvas id="locationsChart"></canvas>
-                </div>
-            </div>
-
-            <!-- Recent Citations Table -->
-            <div class="reports-table-card">
-                <h3>Recent Citations</h3>
-                <div class="reports-table-container">
-                    <table class="reports-table" id="recentCitationsTable">
-                        <thead>
-                            <tr>
-                                <th>Citation ID</th>
-                                <th>Location</th>
-                                <th>Violation Type</th>
-                                <th>Date</th>
-                                <th>Status</th>
-                            </tr>
-                        </thead>
-                        <tbody id="citationsTableBody">
-                            <tr>
-                                <td colspan="5" class="no-data">Loading citations...</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-
+        <div class="page-content" id="reports-page"><section class="panel report-panel">
+            <div class="panel-head"><h2>Reporting period</h2><button type="button" class="button quiet" id="exportReportBtn" disabled>Export CSV</button></div>
+            <div class="periods" aria-label="Reporting period"><button class="btn-filter active" data-range="today" aria-pressed="true">Today</button><button class="btn-filter" data-range="7days" aria-pressed="false">Last 7 days</button><button class="btn-filter" data-range="90days" aria-pressed="false">Last 90 days</button><button class="btn-filter" data-range="custom" aria-pressed="false">Custom range</button></div>
+            <form id="customDates" class="actions" hidden><label>From<input type="date" id="reportStart" required></label><label>Through<input type="date" id="reportEnd" required></label><button class="button quiet">Apply range</button></form>
+            <div id="reportStatus" role="status"></div></section>
+            <div class="metric-grid"><article class="metric"><span>Total incidents</span><strong id="totalViolationsToday">—</strong></article><article class="metric"><span>Pending review</span><strong id="activeAlerts">—</strong></article><article class="metric"><span>Citations issued</span><strong id="citationsIssued">—</strong></article></div>
+            <div class="report-charts"><section class="panel"><header class="panel-head"><h2>Incident trend</h2></header><div id="reportTrend" class="bar-chart"></div></section>
+            <section class="panel"><header class="panel-head"><h2>By location</h2></header><div id="reportLocations" class="bar-chart"></div></section></div>
+            <section class="panel"><header class="panel-head"><h2>Recent incidents</h2></header><div class="table-wrap"><table><thead><tr><th>Code</th><th>Location</th><th>Violation</th><th>Detected at</th><th>Status</th></tr></thead><tbody id="citationsTableBody"></tbody></table></div></section></div>
         <!-- Storage Management Page -->
         <div class="page-content" id="storage-page">
-            <div class="settings-page-header">
-                <h2 class="section-title">Evidence Storage Management</h2>
-                <p class="settings-page-subtitle">Monitor disk capacity, configure lifecycle retention policies, manage archives, and inspect storage audit trails.</p>
-            </div>
-
+            <div id="storageErrors" aria-live="polite"></div>
             <!-- Storage Alert Banner -->
             <div id="storageAlertBanner" class="storage-banner banner-normal">
-                <div class="banner-icon">✅</div>
+                <div class="banner-icon">…</div>
                 <div class="banner-content">
-                    <h4>Storage Operational</h4>
+                    <h4>Checking storage</h4>
                     <p>Loading storage status...</p>
                 </div>
             </div>
@@ -274,37 +333,37 @@
                 <!-- Disk Capacity Card -->
                 <div class="storage-card">
                     <div class="storage-card-header">
-                        <h3>🖥️ Server Disk Storage</h3>
-                        <span class="badge badge-secondary" id="diskUsagePercent">0%</span>
+                        <h3>Server Disk Storage</h3>
+                        <span class="badge badge-secondary" id="diskUsagePercent">—</span>
                     </div>
                     <div class="progress-bar-container">
                         <div id="diskProgressBar" class="progress-bar-fill fill-normal" style="width: 0%;"></div>
                     </div>
                     <div class="storage-stat-details">
-                        <div><span class="label">Used:</span> <strong id="diskUsedText">0 B</strong></div>
-                        <div><span class="label">Available:</span> <strong id="diskFreeText">0 B</strong></div>
-                        <div><span class="label">Capacity:</span> <strong id="diskTotalText">0 B</strong></div>
+                        <div><span class="label">Used:</span> <strong id="diskUsedText">—</strong></div>
+                        <div><span class="label">Available:</span> <strong id="diskFreeText">—</strong></div>
+                        <div><span class="label">Capacity:</span> <strong id="diskTotalText">—</strong></div>
                     </div>
                 </div>
 
                 <!-- ICapture Directory Consumption Card -->
                 <div class="storage-card">
                     <div class="storage-card-header">
-                        <h3>📁 ICapture Evidence Storage</h3>
-                        <span class="badge badge-primary" id="totalIcaptureSize">0 B</span>
+                        <h3>ICapture Evidence Storage</h3>
+                        <span class="badge badge-primary" id="totalIcaptureSize">—</span>
                     </div>
                     <div class="directory-breakdown-list">
                         <div class="dir-item">
                             <span class="dir-name">Active Evidence (<code>data/evidence</code>)</span>
-                            <span class="dir-val"><strong id="activeDirSize">0 B</strong> <small id="activeDirFiles">(0)</small></span>
+                            <span class="dir-val"><strong id="activeDirSize">—</strong> <small id="activeDirFiles">—</small></span>
                         </div>
                         <div class="dir-item">
                             <span class="dir-name">Archived Evidence (<code>data/archive</code>)</span>
-                            <span class="dir-val"><strong id="archiveDirSize">0 B</strong> <small id="archiveDirFiles">(0)</small></span>
+                            <span class="dir-val"><strong id="archiveDirSize">—</strong> <small id="archiveDirFiles">—</small></span>
                         </div>
                         <div class="dir-item">
                             <span class="dir-name">Legacy Violations (<code>data/violations</code>)</span>
-                            <span class="dir-val"><strong id="legacyDirSize">0 B</strong> <small id="legacyDirFiles">(0)</small></span>
+                            <span class="dir-val"><strong id="legacyDirSize">—</strong> <small id="legacyDirFiles">—</small></span>
                         </div>
                     </div>
                 </div>
@@ -312,7 +371,7 @@
                 <!-- Storage Forecast Card -->
                 <div class="storage-card forecast-card">
                     <div class="storage-card-header">
-                        <h3>🔮 Storage Forecast & Growth</h3>
+                        <h3>Storage Forecast & Growth</h3>
                         <span class="badge badge-info">Estimate</span>
                     </div>
                     <div class="forecast-body">
@@ -320,7 +379,7 @@
                         <div class="forecast-label">Estimated Days Remaining</div>
                         <div class="forecast-subrate">
                             <span class="label">Average Evidence Generated / Calendar Day:</span>
-                            <strong id="forecastDailyRate">0 B/calendar day</strong>
+                            <strong id="forecastDailyRate">—</strong>
                         </div>
                         <div class="forecast-obs" id="forecastObservationDays">Counting calendar days...</div>
                         <small class="forecast-disclaimer" id="forecastDisclaimer">Forecast dynamically adjusts based on evidence generation rates.</small>
@@ -330,21 +389,21 @@
                 <!-- Historical Metrics Card -->
                 <div class="storage-card">
                     <div class="storage-card-header">
-                        <h3>📊 Historical Generation Metrics</h3>
-                        <span class="badge badge-secondary" id="statManagedViolationsCount">0 Records</span>
+                        <h3>Historical Generation Metrics</h3>
+                        <span class="badge badge-secondary" id="statManagedViolationsCount">—</span>
                     </div>
                     <div class="directory-breakdown-list">
                         <div class="dir-item">
                             <span class="dir-name">Total Evidence Generated (All-Time):</span>
-                            <strong id="statTotalGenerated">0 B</strong>
+                            <strong id="statTotalGenerated">—</strong>
                         </div>
                         <div class="dir-item">
                             <span class="dir-name">Average Evidence Size / Violation:</span>
-                            <strong id="statAvgPerViolation">0 B</strong>
+                            <strong id="statAvgPerViolation">—</strong>
                         </div>
                         <div class="dir-item">
                             <span class="dir-name">Generated This Month:</span>
-                            <strong id="statThisMonthGenerated">0 B</strong>
+                            <strong id="statThisMonthGenerated">—</strong>
                         </div>
                     </div>
                 </div>
@@ -353,21 +412,26 @@
             <!-- Maintenance Toolbar -->
             <div class="storage-actions-card">
                 <div class="storage-actions-header">
-                    <h3>⚡ Manual Maintenance Operations</h3>
-                    <p>Protected with MySQL advisory locking to guarantee safe single-worker execution.</p>
+                    <h3>Manual Maintenance Operations</h3>
+                    <p>Archive eligible evidence, delete expired files, or check stored files against their records.</p>
                 </div>
                 <div class="storage-actions-btns">
-                    <button type="button" class="btn-primary" id="manualArchiveBtn" onclick="runManualArchive()">📦 Run Archive Now</button>
-                    <button type="button" class="btn-danger" id="manualCleanupBtn" onclick="runManualCleanup()">🧹 Run Cleanup Now</button>
-                    <button type="button" class="btn-secondary" id="manualReconcileBtn" onclick="runManualReconcile()">🔄 Reconcile Storage</button>
-                    <button type="button" class="btn-outline" onclick="loadStoragePageData()">🔃 Refresh Metrics</button>
+                    <button type="button" class="btn-primary" id="manualArchiveBtn" onclick="runManualArchive()">Run Archive Now</button>
+                    <button type="button" class="btn-danger" id="manualCleanupBtn" onclick="runManualCleanup()">Run Cleanup Now</button>
+                    <button type="button" class="btn-secondary" id="manualReconcileBtn" onclick="runManualReconcile()">Inspect Storage</button>
+                    <button type="button" class="btn-outline" onclick="loadStoragePageData()">Refresh Metrics</button>
                 </div>
+                <details id="inspectionReport" hidden>
+                    <summary>Inspection results</summary>
+                    <ul></ul>
+                </details>
             </div>
 
             <!-- Storage Configuration Settings Form -->
             <div class="settings-section storage-settings-form-section">
-                <h3 class="settings-section-title"><span class="settings-icon">⚙️</span> Storage Policy & Threshold Configuration</h3>
+                <h3 class="settings-section-title">Storage Policy & Threshold Configuration</h3>
                 <form id="storageSettingsForm" onsubmit="saveStorageSettings(event)">
+                    <fieldset id="policyFields" aria-label="Storage policy" disabled>
                     <div class="settings-row three-col">
                         <div class="settings-form-group">
                             <label for="setting_retention_days">Active Retention (Days) *</label>
@@ -406,7 +470,7 @@
                         <div class="settings-form-group">
                             <label for="setting_emergency_threshold">Emergency Threshold (%) *</label>
                             <input type="number" id="setting_emergency_threshold" min="70" max="99" required>
-                            <span class="settings-hint">Triggers automated emergency purge.</span>
+                            <span class="settings-hint">Increases the batch size for enabled retention operations. Holds still apply.</span>
                         </div>
                     </div>
 
@@ -431,7 +495,7 @@
                             <span class="toggle-description">Automatically transfer eligible active evidence during hourly maintenance.</span>
                         </div>
                         <label class="toggle-switch">
-                            <input type="checkbox" id="setting_auto_archive">
+                            <input type="checkbox" id="setting_auto_archive" aria-label="Scheduled automatic archiving">
                             <span class="toggle-slider"></span>
                         </label>
                     </div>
@@ -442,7 +506,7 @@
                             <span class="toggle-description">Automatically expire and quarantine evidence files past archive retention.</span>
                         </div>
                         <label class="toggle-switch">
-                            <input type="checkbox" id="setting_auto_cleanup">
+                            <input type="checkbox" id="setting_auto_cleanup" aria-label="Expired evidence cleanup">
                             <span class="toggle-slider"></span>
                         </label>
                     </div>
@@ -453,23 +517,24 @@
                             <span class="toggle-description">Apply dynamic resizing and JPEG optimization to reduce storage footprint.</span>
                         </div>
                         <label class="toggle-switch">
-                            <input type="checkbox" id="setting_image_compression">
+                            <input type="checkbox" id="setting_image_compression" aria-label="Evidence image compression">
                             <span class="toggle-slider"></span>
                         </label>
                     </div>
 
                     <div class="settings-actions">
-                        <button type="submit" class="btn-primary" id="saveStorageSettingsBtn">Save Storage Settings</button>
+                        <button type="submit" class="btn-primary" id="saveStorageSettingsBtn" disabled>Save Storage Settings</button>
                     </div>
+                    </fieldset>
                 </form>
             </div>
 
             <!-- Audit Trail Section -->
             <div class="reports-table-card" style="margin-top: 2rem;">
                 <div class="table-card-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-                    <h3>📜 Storage & Evidence Audit Trail</h3>
+                    <h3>Storage & Evidence Audit Trail</h3>
                     <div>
-                        <select id="auditActionFilter" onchange="fetchAuditLogs()" style="padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-primary); color: var(--text-primary);">
+                        <select id="auditActionFilter" aria-label="Filter audit actions" onchange="fetchAuditLogs()" style="padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-primary); color: var(--text-primary);">
                             <option value="">All Audit Actions</option>
                             <option value="evidence_archived">evidence_archived</option>
                             <option value="evidence_deleted">evidence_deleted</option>
@@ -477,6 +542,8 @@
                             <option value="preservation_removed">preservation_removed</option>
                             <option value="review_started">review_started</option>
                             <option value="review_ended">review_ended</option>
+                            <option value="violation_dismissed">violation_dismissed</option>
+                            <option value="violation_restored">violation_restored</option>
                             <option value="settings_changed">settings_changed</option>
                             <option value="scheduled_maintenance">scheduled_maintenance</option>
                             <option value="emergency_alert">emergency_alert</option>
@@ -504,109 +571,16 @@
 
         <!-- Settings Page -->
         <div class="page-content" id="settings-page">
-            <div class="settings-page-header">
-                <h2 class="section-title">System Settings</h2>
-                <p class="settings-page-subtitle">Configure and manage your iCapture monitoring system environment.</p>
-            </div>
-
-            <!-- General Settings -->
-            <div class="settings-section">
-                <h3 class="settings-section-title"><span class="settings-icon">🖥️</span> General Settings</h3>
-
-                <div class="settings-row two-col">
-                    <div class="settings-form-group">
-                        <label for="siteName">Site Name</label>
-                        <input type="text" id="siteName" value="Main Traffic Hub - Zone A"
-                            placeholder="Enter site name">
-                        <span class="settings-hint">The primary display name for this monitoring node.</span>
-                    </div>
-                    <div class="settings-form-group">
-                        <label for="timezone">Timezone</label>
-                        <select id="timezone" class="settings-select">
-                            <option value="GMT+08:00">(GMT+08:00) Philippine Time</option>
-                            <option value="GMT-05:00">(GMT-05:00) Eastern Time</option>
-                            <option value="GMT+00:00">(GMT+00:00) UTC</option>
-                            <option value="GMT+09:00">(GMT+09:00) Japan Standard Time</option>
-                        </select>
-                        <span class="settings-hint">All logs and reports will be timestamped in this zone.</span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Notification Preferences -->
-            <div class="settings-section">
-                <h3 class="settings-section-title"><span class="settings-icon">🔔</span> Notification Preferences</h3>
-
-                <div class="settings-toggle-row">
-                    <div class="toggle-info">
-                        <span class="toggle-label">System Sound Alerts</span>
-                        <span class="toggle-description">Play an audible chime when a new high-priority violation
-                            occurs.</span>
-                    </div>
-                    <label class="toggle-switch">
-                        <input type="checkbox" id="soundAlerts">
-                        <span class="toggle-slider"></span>
-                    </label>
-                </div>
-
-                <div class="settings-toggle-row">
-                    <div class="toggle-info">
-                        <span class="toggle-label">Weekly Summary Reports</span>
-                        <span class="toggle-description">Automated PDF reports sent every Monday morning.</span>
-                    </div>
-                    <label class="toggle-switch">
-                        <input type="checkbox" id="weeklyReports" checked>
-                        <span class="toggle-slider"></span>
-                    </label>
-                </div>
-            </div>
-
-            <!-- System Configuration -->
-            <div class="settings-section">
-                <h3 class="settings-section-title"><span class="settings-icon">⚙️</span> System Configuration</h3>
-
-                <div class="settings-form-group">
-                    <label for="apiKey">API Key</label>
-                    <div class="api-key-wrapper">
-                        <input type="password" id="apiKey" value="FrEBnDu4r53DLG5MoNwg" class="api-key-input" readonly>
-                        <button type="button" class="btn-reveal" id="revealApiKey">Reveal</button>
-                    </div>
-                    <span class="settings-hint">Used for external integrations with third-party analytics tools.</span>
-                </div>
-
-                <div class="settings-form-group">
-                    <label>Log Level</label>
-                    <div class="radio-group">
-                        <label class="radio-label">
-                            <input type="radio" name="logLevel" value="info" checked>
-                            <span class="radio-custom"></span>
-                            Info
-                        </label>
-                        <label class="radio-label">
-                            <input type="radio" name="logLevel" value="warning">
-                            <span class="radio-custom"></span>
-                            Warning
-                        </label>
-                        <label class="radio-label">
-                            <input type="radio" name="logLevel" value="debug">
-                            <span class="radio-custom"></span>
-                            Debug
-                        </label>
-                    </div>
-                    <span class="settings-hint">Higher log levels (Debug) consume more storage space.</span>
-                </div>
-
-                <div class="settings-actions">
-                    <button type="button" class="btn-secondary" id="discardChanges">Discard Changes</button>
-                    <button type="button" class="btn-primary" id="saveConfig">Save Configuration</button>
-                </div>
-            </div>
-
+            <section class="settings-section">
+                <h2>Browser preferences</h2>
+                <p class="settings-description">Applies to this browser on this device.</p>
+                <div class="settings-toggle-row"><label for="soundAlerts">Play a sound for new violations</label><input id="soundAlerts" type="checkbox"></div>
+                <div class="settings-toggle-row"><div>Desktop notifications <small id="notificationState"></small></div><button type="button" class="button quiet" id="notificationBell">Enable notifications</button></div>
+            </section>
             <!-- Account Settings -->
             <div class="settings-section">
-                <h3 class="settings-section-title"><span class="settings-icon">🔐</span> Account Settings</h3>
-                <p class="settings-description">Change your admin login credentials. Changes take effect immediately but
-                    reset when the server restarts.</p>
+                <h3 class="settings-section-title">Account Settings</h3>
+                <p class="settings-description">Changes are saved on this server and sign out other sessions.</p>
 
                 <form id="changePasswordForm" class="settings-form">
                     <div class="settings-row two-col">
@@ -617,7 +591,7 @@
                         </div>
                         <div class="settings-form-group">
                             <label for="currentPassword">Current Password *</label>
-                            <input type="password" id="currentPassword" required placeholder="Enter current password">
+                            <input type="password" id="currentPassword" required autocomplete="current-password" placeholder="Enter current password">
                         </div>
                     </div>
 
@@ -625,15 +599,15 @@
                         <div class="settings-form-group">
                             <label for="newPassword">New Password *</label>
                             <input type="password" id="newPassword" required placeholder="Min 6 characters"
-                                minlength="6">
+                                minlength="6" autocomplete="new-password">
                         </div>
                         <div class="settings-form-group">
                             <label for="confirmPassword">Confirm New Password *</label>
-                            <input type="password" id="confirmPassword" required placeholder="Re-enter new password">
+                            <input type="password" id="confirmPassword" required autocomplete="new-password" placeholder="Re-enter new password">
                         </div>
                     </div>
 
-                    <div id="passwordChangeResult" class="settings-result" style="display:none;"></div>
+                    <div id="passwordChangeResult" class="settings-result" role="status" style="display:none;"></div>
 
                     <div class="settings-actions">
                         <button type="submit" class="btn-primary">Update Credentials</button>
@@ -641,30 +615,32 @@
                 </form>
             </div>
 
-            <!-- Version Footer -->
-            <div class="settings-version">
-                <p>v2.4.0-stable | <em>iCapture Smart Monitoring Systems Inc.</em></p>
-            </div>
+
         </div>
     </main>
 
     <!-- Violation Detail Modal -->
-    <div class="modal" id="violationModal">
+    <dialog class="modal" id="violationModal" role="dialog" aria-modal="true" aria-labelledby="incidentTitle">
         <div class="modal-content large">
             <div class="modal-header">
-                <h2>Violation Incident Details</h2>
-                <button class="btn-close" id="closeModal">×</button>
+                <h2 id="incidentTitle">Incident details</h2>
+                <button class="btn-close" id="closeModal" aria-label="Close incident details">×</button>
             </div>
             <div class="modal-body" id="modalBody">
                 <p>Loading...</p>
             </div>
         </div>
-    </div>
+    </dialog>
 
     <!-- Toast Notifications -->
-    <div class="toast" id="toast"></div>
+    <div class="toast" id="toast" role="status"></div>
 
     <script src="js/admin_auth.js"></script>
+    <script src="js/reports.js"></script>
+    <script src="js/rider_gallery.js"></script>
+    <script src="js/footage.js"></script>
+    <script src="js/replay_pair.js"></script>
+    <script src="js/live_replay.js"></script>
     <script src="js/dashboard.js"></script>
     <script src="js/storage.js"></script>
 </body>

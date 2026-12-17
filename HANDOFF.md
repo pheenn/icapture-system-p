@@ -1,6 +1,8 @@
 # iCapture engineering handoff
 
-**Start here.** The public detectors have run on one real clip. Camera motion and sampling time affected the result. Next, evaluate more independently labeled passes from a fixed camera on the deployment hardware. The original helmet weights, plate weights and deployment hardware details are outstanding. No extra IoT board is needed.
+For the current Windows host, live workers, model exports and benchmark evidence, start with the [performance handoff](docs/PERFORMANCE_OPTIMIZATION_HANDOFF.md). Historical results below refer to earlier builds.
+
+**Start here.** The public helmet and motorcycle detectors have run on one real clip. Camera motion and sampling time affected the result. The [plate installation guide](docs/PLATE_DEPLOYMENT_DEBUG.md) covers the pretrained detector, English OCR, officer review and offline setup. Next, evaluate independently labeled passes from a fixed camera on the deployment hardware. No extra IoT board is needed.
 
 ## First run
 
@@ -19,7 +21,7 @@ For offline testing, create the ignored `local/` directory and place an authoriz
 python backend/replay.py local/road.mp4 --fps 4 --max-seconds 60 > local/report.json
 ```
 
-To save annotated samples, append `--review-dir local/review-01` before redirecting stdout. Use a new folder each time. `backend/modules/replay_review.py` renders the actual overlays from the shared rider pipeline. Each alert JPEG uses the selected evidence frame, which can precede the frame that triggered the alert. The MP4 contains sampled frames without audio. The overlay time is the source timestamp.
+To save a tracked review, append `--review-dir local/review-01` before redirecting stdout. Use a new folder each time. The silent MP4 shows every source frame up to the time limit, with the same display tracker as the dashboard. `--fps` selects the detector sampling rate. Each alert JPEG uses the measured boxes on the selected evidence frame, which can precede the frame that triggered the alert. The overlay time is the source timestamp.
 
 Read `alerts` for each candidate's confirmation time, evidence time, track and confidence. `detections` counts boxes across frames, so it can count the same rider many times. Replay uses clip time. A slow replay can still analyze every selected frame, while live capture drops older queued frames under load.
 
@@ -43,7 +45,7 @@ The [original audit](docs/audit/iCapture-helmet-audit.md) and [three-page PDF](d
 - Both public weights downloaded successfully. On one comparison input the converted single-frame ONNX output matched the original batch entry exactly.
 - [Three controlled replay reports](docs/audit/controlled-replays.json) used seven frames each at 4 FPS. A translated annotated still with bare heads yielded one alert at 0.75 s. A stationary version and a translated helmeted example yielded zero. The two-CPU test host processed 0.36–0.49 samples per wall-clock second. The 4 FPS setting is a sampling target.
 - Separate disposable MySQL 8 checks covered the fresh schema, repeated migration, adding a plate camera later, pending save, protected JPEG retrieval and review. Real model output from the controlled moving sample reached a pending row. Verification without a plate was blocked. Dismissal prevented a later plate update.
-- No field accuracy has been measured. The historical confusion matrix belongs to an earlier training run. Plate OCR, hardware capacity and performance in real traffic remain open.
+- Plate detection and OCR passed a controlled check using a printed plate illustration. No field accuracy has been measured. The historical confusion matrix belongs to an earlier training run. Hardware capacity and performance in real traffic remain open.
 
 ## Next work in order
 
@@ -55,3 +57,8 @@ The [original audit](docs/audit/iCapture-helmet-audit.md) and [three-page PDF](d
 ## Data handling
 
 Use local detection and keep `.env`, keys, footage, screenshots, model weights and runtime records out of commits. The original repository already tracked 97 evidence JPEGs under `data/`. New ignore rules cannot remove existing files from Git history. Coordinate any removal or history rewrite with the owner. For another assistant without Git access, share a clean source export that omits `data/`, `.artifacts/`, training images and all secrets.
+
+## Helmet checks and citation photos
+
+- A rider can leave the camera view while the motorcycle is tracked and the helmet status still reads `Checking`. Skipped samples can leave too few clear views of the same head to confirm a violation during that pass.
+- Every issued citation must include a clear photo from the cited rider's pass. For a helmet violation, the photo must show the rider's head and enough of the motorcycle for a reviewer to verify the violation and tell which rider it concerns. The photo can come from an earlier frame while the rider was still in view.

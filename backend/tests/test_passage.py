@@ -131,3 +131,20 @@ class CaptureTests(TestCase):
             self.assertEqual(len(manager.paired_ai_frames()), 1)
         with patch('time.monotonic', return_value=50.4):
             self.assertEqual(manager.paired_ai_frames(), [])
+
+    def test_ai_cadence_keeps_fractional_rate_across_polling_ticks(self):
+        manager = IPCameraManager(ai_fps=8)
+        worker = RTSPCameraWorker({'camera_id': 'a', 'camera_type': 'wide_angle',
+                                   'location': 'road'})
+        manager.workers['a'] = worker
+        worker.online = True
+        worker.frame = np.zeros((16, 16, 3), dtype=np.uint8)
+        submitted = []
+        for tick in range(31):
+            now = 50 + tick / 30
+            worker.frame_sequence += 1
+            worker.captured_at = now
+            with patch('time.monotonic', return_value=now):
+                if manager.paired_ai_frames():
+                    submitted.append(tick)
+        self.assertEqual(submitted, [0, 4, 8, 12, 15, 19, 23, 27, 30])
